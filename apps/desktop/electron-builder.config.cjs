@@ -38,10 +38,10 @@ module.exports = {
     artifactName: 'ModelBridge-Setup-${version}-win-${arch}.${ext}',
   },
   mac: {
-    target: [
-      { target: 'dmg', arch: ['arm64'] },
-      { target: 'dmg', arch: ['x64'] },
-    ],
+    // Arch comes from the CLI (--arm64 / --x64), one per CI job. Listing both arches
+    // here made every job build both DMGs, and the release job then merged two
+    // different files with the same name into a corrupt DMG (hdiutil error 3840).
+    target: ['dmg'],
     category: 'public.app-category.developer-tools',
     icon: 'build/icon.png',
     identity: null, // unsigned (no Developer ID); see BUILD_RELEASE.md

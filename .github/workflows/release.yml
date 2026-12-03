@@ -36,11 +36,11 @@ jobs:
           - name: macOS arm64
             os: macos-15
             package: --mac --arm64
-            artifact: apps/desktop/release/*.dmg
+            artifact: apps/desktop/release/*-mac-arm64.dmg
           - name: macOS x64
             os: macos-15-intel
             package: --mac --x64
-            artifact: apps/desktop/release/*.dmg
+            artifact: apps/desktop/release/*-mac-x64.dmg
     env:
       MODELBRIDGE_KEYRING_SERVICE: ModelBridge-ci
       CSC_IDENTITY_AUTO_DISCOVERY: 'false' # unsigned builds (see docs/BUILD_RELEASE.md)
@@ -93,6 +93,12 @@ jobs:
         shell: bash
         run: pnpm exec electron-builder --config electron-builder.config.cjs ${{ matrix.package }} --publish never
 
+      # A DMG that hdiutil cannot read must never reach the release.
+      - name: Verify DMG
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: for f in release/*.dmg; do hdiutil verify "$f"; done
+
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
@@ -127,6 +133,9 @@ jobs:
       - name: Generate checksums
         working-directory: dist
         run: |
+          # Exactly one file per installer; duplicates would mean two jobs built the same target.
+          ls -l
+          [ "$(ls *.exe *.dmg | wc -l)" -eq 3 ] || { echo "::error::Expected 3 installers."; exit 1; }
           for file in *.exe *.dmg; do sha256sum "$file" > "$file.sha256"; done
           sha256sum *.exe *.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
