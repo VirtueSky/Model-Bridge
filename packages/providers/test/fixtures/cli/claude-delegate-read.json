@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"duration_ms":18000,"num_turns":6,"result":"The login module hashes passwords with bcrypt. Finding: the session cookie lacks the Secure flag.","session_id":"00000000-0000-0000-0000-000000000000","usage":{"input_tokens":30,"cache_creation_input_tokens":5000,"cache_read_input_tokens":40000,"output_tokens":420}}

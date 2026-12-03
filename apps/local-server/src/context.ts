@@ -6,13 +6,26 @@ import {
   RequestManager,
   ToolService,
   redactor,
+  CLI_NOT_INSTALLED,
+  CLI_PROVIDER_IDS,
+  type CliProviderId,
   type Clock,
   type CredentialStore,
   type IdGenerator,
   type ProviderAdapterRegistry,
   type ProviderId,
 } from '@modelbridge/core';
-import { createAnthropicAdapter, createOpenAIAdapter, type FetchLike } from '@modelbridge/providers';
+import {
+  claudeProfile,
+  codexProfile,
+  createAnthropicAdapter,
+  createCliAdapter,
+  createOpenAIAdapter,
+  type CliAdapterDeps,
+  type CliProviderAdapter,
+  type CliStatus,
+  type FetchLike,
+} from '@modelbridge/providers';
 import {
   FsArtifactFileStore,
   KeyringCredentialStore,
@@ -99,6 +112,8 @@ export interface AppContextOptions {
   fetch?: FetchLike;
   adapters?: ProviderAdapterRegistry;
   clock?: Clock;
+  /** Test hook: environment used to find and run the CLI providers (default process.env). */
+  cliEnv?: NodeJS.ProcessEnv;
 }
 
 export interface AppContext {
@@ -114,13 +129,17 @@ export interface AppContext {
   tools: ToolService;
   files: FsArtifactFileStore;
   clock: Clock;
+  /** CLI session provider adapters (also present in `adapters` unless overridden). */
+  cli: Partial<Record<CliProviderId, CliProviderAdapter>>;
+  /** Re-checks detection, version and login state of CLI providers and stores the result. Never calls a model. */
+  refreshCliStatus(id?: CliProviderId): Promise<Partial<Record<CliProviderId, CliStatus>>>;
   close(): void;
 }
 
 export function createAppContext(opts: AppContextOptions = {}): AppContext {
   const paths = dataPaths(opts.dataDir ?? resolveDataDir());
   const db = openDatabase(paths.db);
-  const repos = createRepos(db);
+  const repos = createRepos(db, { dataDir: paths.root });
   const clock = opts.clock ?? systemClock;
   const credentials = new CachedCredentialStore(
     // MODELBRIDGE_KEYRING_SERVICE isolates tests from the real "ModelBridge" keychain entries.
@@ -131,9 +150,26 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     const baseURL = testProviderBaseUrl(id);
     return { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(baseURL ? { baseURL } : {}) };
   };
-  const adapters: ProviderAdapterRegistry = opts.adapters ?? {
+  const cliDeps = (id: CliProviderId): CliAdapterDeps => ({
+    getConfiguredPath: () => repos.providers.get(id).executablePath ?? null,
+    // A run that reports "not logged in" refreshes the stored status (design D5).
+    onAuthFailed: () => {
+      repos.providers.update(id, { authStatus: 'logged_out', authCheckedAt: clock.now().toISOString() });
+    },
+    ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
+  });
+  // Tests that inject fake adapters never touch the real CLIs unless they pass `cliEnv`.
+  const cli: Partial<Record<CliProviderId, CliProviderAdapter>> =
+    opts.adapters && !opts.cliEnv
+      ? {}
+      : {
+          'claude-cli': createCliAdapter(claudeProfile, cliDeps('claude-cli')),
+          'codex-cli': createCliAdapter(codexProfile, cliDeps('codex-cli')),
+        };
+  const adapters: ProviderAdapterRegistry = opts.adapters ? { ...cli, ...opts.adapters } : {
     openai: createOpenAIAdapter({ getApiKey: keyFor('openai'), ...extra('openai') }),
     anthropic: createAnthropicAdapter({ getApiKey: keyFor('anthropic'), ...extra('anthropic') }),
+    ...cli,
   };
   const files = new FsArtifactFileStore();
   const clients = new ClientService(repos.clients, ulidIds, clock);
@@ -150,7 +186,26 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     files,
     ids: ulidIds,
     clock,
+    workspaces: repos.workspaces,
   });
+  const refreshCliStatus = async (id?: CliProviderId) => {
+    const out: Partial<Record<CliProviderId, CliStatus>> = {};
+    for (const pid of id ? [id] : CLI_PROVIDER_IDS) {
+      const adapter = cli[pid];
+      if (!adapter) continue;
+      const s = await adapter.checkStatus();
+      const now = clock.now().toISOString();
+      repos.providers.update(pid, {
+        cliVersion: s.version,
+        authStatus: s.authStatus,
+        authCheckedAt: now,
+        lastTestAt: now,
+        lastTestResult: s.installed ? s.authStatus : CLI_NOT_INSTALLED,
+      });
+      out[pid] = s;
+    }
+    return out;
+  };
   let closed = false;
   return {
     paths,
@@ -165,6 +220,8 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     tools,
     files,
     clock,
+    cli,
+    refreshCliStatus,
     close() {
       if (closed) return;
       closed = true;

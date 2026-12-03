@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":true,"duration_ms":400,"num_turns":1,"result":"API Error: 404 {\"type\":\"error\",\"error\":{\"type\":\"not_found_error\",\"message\":\"model: claude-nope\"}} · The model claude-nope does not exist","session_id":"00000000-0000-0000-0000-000000000000"}

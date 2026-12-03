@@ -52,6 +52,15 @@ export const INVOKE_CHANNELS = [
   'integrations:disconnect',
   'integrations:restore',
   'integrations:openConfig',
+  'cli:list',
+  'cli:check',
+  'cli:setPath',
+  'cli:openLogin',
+  'workspaces:list',
+  'workspaces:add',
+  'workspaces:rename',
+  'workspaces:remove',
+  'workspaces:setAllowWrite',
 ] as const;
 
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];

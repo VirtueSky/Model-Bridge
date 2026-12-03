@@ -86,6 +86,44 @@ export const getArtifactInput = z
   })
   .strict();
 
+const cliModel = z
+  .string()
+  .min(1)
+  .max(SCHEMA_LIMITS.modelId)
+  .describe('Model id or alias as listed by list_available_models. Omit to use the default for that agent.');
+
+export const askAgentInput = z
+  .object({
+    prompt: z.string().min(1).max(SCHEMA_LIMITS.prompt).describe('The question or instruction for the other agent.'),
+    system: z.string().max(SCHEMA_LIMITS.system).optional().describe('Optional system instructions.'),
+    model: cliModel.optional(),
+  })
+  .strict();
+
+export const listWorkspacesInput = z.object({}).strict();
+
+/** Workspace ids are opaque (`ws_` + ULID). Paths are never accepted. */
+export const WORKSPACE_ID_RE = /^ws_[0-9A-Za-z]{10,40}$/;
+export const DELEGATE_AGENTS = ['claude', 'codex'] as const;
+export const DELEGATE_MODES = ['read', 'write'] as const;
+
+export const delegateTaskInput = z
+  .object({
+    agent: z.enum(DELEGATE_AGENTS).describe('Which agent runs the task: "claude" (Claude Code) or "codex" (Codex).'),
+    workspace_id: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe('Id of a workspace the user registered in ModelBridge (see list_workspaces). Not a path.'),
+    task: z.string().min(1).max(SCHEMA_LIMITS.prompt).describe('What the agent should do in the workspace.'),
+    mode: z
+      .enum(DELEGATE_MODES)
+      .optional()
+      .describe('"read" (default) cannot change files. "write" may edit files and needs the user to allow writes for the workspace.'),
+    model: cliModel.optional(),
+  })
+  .strict();
+
 // ---------------- Outputs ----------------
 
 export const usageOutput = z
@@ -160,6 +198,25 @@ export const reviewCodeOutput = z.object({
   summary: z.string().nullable(),
   findings: z.array(reviewFinding),
   review_text: z.string().nullable(),
+  usage: usageOutput,
+});
+
+export const askAgentOutput = z.object({
+  ...meta,
+  text: z.string(),
+  usage: usageOutput,
+});
+
+export const listWorkspacesOutput = z.object({
+  ...meta,
+  workspaces: z.array(z.object({ id: z.string(), name: z.string(), allow_write: z.boolean() })),
+});
+
+export const delegateTaskOutput = z.object({
+  ...meta,
+  mode: z.enum(DELEGATE_MODES),
+  summary: z.string(),
+  changed_files: z.array(z.string()).nullable(),
   usage: usageOutput,
 });
 
@@ -247,6 +304,38 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     output: getArtifactOutput,
     annotations: ann('Get artifact', true, false),
   },
+  ask_claude: {
+    name: 'ask_claude',
+    description:
+      "Ask Claude (through the user's logged-in Claude Code CLI) a question. Answer-only: the sub-agent cannot read files, run commands or use tools. Uses the user's Claude subscription quota.",
+    input: askAgentInput,
+    output: askAgentOutput,
+    annotations: ann('Ask Claude', false, true),
+  },
+  ask_codex: {
+    name: 'ask_codex',
+    description:
+      "Ask Codex (through the user's logged-in Codex CLI) a question. Answer-only: the sub-agent cannot read files, run commands or use tools. Uses the user's ChatGPT subscription quota.",
+    input: askAgentInput,
+    output: askAgentOutput,
+    annotations: ann('Ask Codex', false, true),
+  },
+  list_workspaces: {
+    name: 'list_workspaces',
+    description:
+      'List the workspaces the user registered for delegate_task (id, name, whether writes are allowed). Free; no paths are returned.',
+    input: listWorkspacesInput,
+    output: listWorkspacesOutput,
+    annotations: ann('List workspaces', true, false),
+  },
+  delegate_task: {
+    name: 'delegate_task',
+    description:
+      "Give a task to the other agent (Claude Code or Codex) inside a workspace the user registered. Read-only by default; mode \"write\" works only if the user allowed writes for that workspace, and never runs shell commands. Uses the user's subscription quota.",
+    input: delegateTaskInput,
+    output: delegateTaskOutput,
+    annotations: { ...ann('Delegate task', false, true), readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+  },
 };
 
 export type ListAvailableModelsInput = z.infer<typeof listAvailableModelsInput>;
@@ -255,6 +344,9 @@ export type GenerateTextInput = z.infer<typeof generateTextInput>;
 export type GenerateImageInput = z.infer<typeof generateImageInput>;
 export type ReviewCodeInput = z.infer<typeof reviewCodeInput>;
 export type GetArtifactInput = z.infer<typeof getArtifactInput>;
+export type AskAgentInput = z.infer<typeof askAgentInput>;
+export type ListWorkspacesInput = z.infer<typeof listWorkspacesInput>;
+export type DelegateTaskInput = z.infer<typeof delegateTaskInput>;
 export type UsageOutput = z.infer<typeof usageOutput>;
 export type ReviewFinding = z.infer<typeof reviewFinding>;
 

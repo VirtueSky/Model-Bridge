@@ -2,15 +2,21 @@
 
 > Connect Agents. Combine Intelligence.
 
-ModelBridge là một **MCP server chạy trên máy của bạn**. Nó cho phép AI agent như **Claude Code** và **Codex** gọi model của nhà cung cấp khác bằng **API key của chính bạn**:
+ModelBridge là một **MCP server chạy trên máy của bạn**. Nó cho phép AI agent như **Claude Code** và **Codex** nhờ model khác làm việc giúp, bằng **tài khoản bạn đã đăng nhập** hoặc **API key của chính bạn**:
 
-- Claude Code gọi **OpenAI Image** để tạo background hoặc asset game, và ảnh được lưu thẳng vào thư mục bạn chọn.
-- Codex nhờ **Claude** (Anthropic API) review code.
-- Bất kỳ agent nào cũng có thể gọi text model của OpenAI hoặc Anthropic.
+- Codex hỏi ý kiến **Claude** (`ask_claude`), Claude Code hỏi ý kiến **Codex** (`ask_codex`), dùng chính tài khoản Claude Code / Codex CLI đã đăng nhập trên máy. Không cần API key.
+- Một agent giao việc cho agent kia trong một **workspace** bạn đã đăng ký (`delegate_task`): mặc định chỉ đọc, chỉ được sửa file khi bạn bật ghi.
+- Nâng cao, khi có API key: Claude Code gọi **OpenAI Image** để tạo background hoặc asset game (ảnh lưu thẳng vào thư mục bạn chọn), hoặc agent bất kỳ gọi text model / review code qua OpenAI và Anthropic API.
 
-Mọi thứ chạy local: server chỉ nghe trên `127.0.0.1`, API key nằm trong kho credential của hệ điều hành (Windows Credential Manager hoặc macOS Keychain), không có dịch vụ ModelBridge online. Dù vậy, nội dung bạn gửi **vẫn được xử lý bởi OpenAI hoặc Anthropic** và **tính phí vào tài khoản API của bạn**. Gói ChatGPT hoặc Claude subscription không phải API credit.
+Mọi thứ chạy local: server chỉ nghe trên `127.0.0.1`, không có dịch vụ ModelBridge online. ModelBridge **không đọc, sao chép hay chuyển tiếp** file đăng nhập của Claude Code / Codex; nó chỉ chạy CLI chính thức như một tiến trình con. API key (nếu dùng) nằm trong kho credential của hệ điều hành (Windows Credential Manager hoặc macOS Keychain). Nội dung bạn gửi **vẫn được xử lý bởi Anthropic hoặc OpenAI**.
 
-> Trạng thái: có **ứng dụng desktop** (Windows; macOS mới được build trên CI, chưa kiểm thử thật) và bản **CLI headless**. Các bản cài hiện **chưa ký số**, xem [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md#bản-chưa-ký).
+> **Chi phí và điều khoản.**
+> - Đi qua **tài khoản đã đăng nhập**: mỗi lời gọi trừ vào **cùng hạn mức gói** Claude Pro/Max hoặc ChatGPT Plus/Pro như khi bạn dùng Claude Code / Codex trực tiếp. Không tính phí theo lượt, nhưng bạn có thể chạm giới hạn gói sớm hơn. Màn hình Token & chi phí ghi các request này là **Subscription** và không bao giờ quy ra tiền.
+> - Nếu Codex đang đăng nhập bằng **API key** (`codex login status` báo "API key configured") thì lời gọi qua `codex-cli` có thể **tính tiền API** chứ không trừ vào gói.
+> - Đi qua **API key**: tính phí vào tài khoản API của bạn. Gói ChatGPT hoặc Claude subscription không phải API credit.
+> - Bạn tự chịu trách nhiệm tuân thủ **điều khoản sử dụng** của gói subscription. ModelBridge chỉ tự động hóa CLI chính thức trên máy của chính bạn ([ADR 0007](docs/ADR/0007-cli-account-providers.md)).
+
+> Trạng thái: có **ứng dụng desktop** (Windows; macOS mới được build trên CI, chưa kiểm thử thật) và bản **CLI headless**. Các bản cài hiện **chưa ký số**, xem [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md#bản-chưa-ký). Provider dùng tài khoản (`claude-cli`, `codex-cli`) mới được kiểm thử với CLI giả lập, **chưa** kiểm chứng với tài khoản thật; xem phần "Chưa xác minh" trong [ADR 0007](docs/ADR/0007-cli-account-providers.md#chưa-xác-minh-phải-làm-trong-spike-trước-khi-bỏ-trạng-thái-draft).
 
 ## Dùng ứng dụng desktop (khuyến nghị)
 
@@ -21,18 +27,26 @@ Không cần cài Node.js hay gõ lệnh.
 - **Windows 10/11 x64**: tải `ModelBridge-Setup-…-win-x64.exe` rồi chạy. Nếu Windows hiện "Windows protected your PC", bấm **More info** rồi **Run anyway** (bản chưa ký số). App được cài cho tài khoản của bạn, không cần quyền admin. Installer sẽ hỏi có thêm lệnh `modelbridge` vào PATH không. Nếu không dùng terminal, chọn **No**.
 - **macOS**: tải DMG đúng loại máy (`mac-arm64` cho Apple Silicon, `mac-x64` cho Intel), kéo ModelBridge vào Applications. Lần đầu mở, nếu macOS chặn, vào **System Settings → Privacy & Security → Open Anyway**.
 
+Để dùng tài khoản, máy cần có sẵn [Claude Code](https://docs.anthropic.com/en/docs/claude-code) và/hoặc [Codex CLI](https://github.com/openai/codex) và đã đăng nhập ít nhất một lần (`claude auth login`, `codex login`). App có nút mở terminal đăng nhập nếu bạn chưa đăng nhập.
+
 ### 2. Làm theo trình hướng dẫn lần đầu
 
 ![Trình hướng dẫn lần đầu](docs/images/light-wizard.png)
 
 Sáu bước, bỏ qua được và quay lại được:
 
-1. **Nhập API Key** OpenAI và/hoặc Anthropic. Key được lưu trong kho bảo mật của hệ điều hành; app chỉ hiển thị dạng che (`sk-…abcd`). **Lưu ý: mỗi lần agent gọi tool tạo nội dung đều tính phí vào tài khoản API của bạn. Gói ChatGPT hay Claude subscription không thay thế API credit.**
-2. **Kiểm tra kết nối**: app gọi thử một API miễn phí. Nếu key sai, app báo lỗi kèm liên kết tới trang quản lý key.
-3. **Chọn model mặc định** cho văn bản, tạo ảnh, review code.
+1. **Chọn cách kết nối**:
+   - **Dùng tài khoản đã đăng nhập (khuyến nghị)**: dùng Claude Code và/hoặc Codex CLI trên máy. Không cần API key; trừ vào hạn mức gói của bạn.
+   - **API Key (nâng cao)**: nhập API key OpenAI và/hoặc Anthropic, lưu trong kho bảo mật của hệ điều hành và chỉ hiển thị dạng che (`sk-…abcd`). Tính phí vào tài khoản API. Cần cho việc tạo ảnh.
+2. **Kiểm tra**: với tài khoản, app dò CLI, phiên bản và trạng thái đăng nhập (không gọi model, không tốn lượt). Nếu chưa đăng nhập, bấm **Đăng nhập** để mở terminal chạy lệnh đăng nhập chính thức; app không bao giờ tự nhập thông tin đăng nhập. Với API key, app gọi thử một API miễn phí và báo lỗi kèm liên kết tới trang quản lý key nếu key sai.
+3. **Chọn model mặc định**. Với tài khoản, app bật sẵn model `default` của từng CLI.
 4. **Chọn thư mục lưu ảnh**.
 5. **Bật server**: chờ trạng thái "Đang chạy".
 6. **Kết nối Claude Code / Codex bằng một chạm**.
+
+Màn hình **Providers** đặt phần tài khoản lên đầu: trạng thái đăng nhập, phiên bản (cảnh báo nếu nằm ngoài dải đã kiểm chứng), nút kiểm tra lại, nút đăng nhập và ô đặt đường dẫn CLI nếu CLI không nằm trong PATH. API key nằm trong mục **Nâng cao** có thể mở ra.
+
+![Màn hình Providers](docs/images/light-providers.png)
 
 ### 3. Kết nối Claude Code, Codex (và Claude Desktop, thử nghiệm)
 
@@ -44,11 +58,23 @@ Bấm **Kết nối**, chọn tool được phép (mặc định chỉ tool mi�
 - **Khôi phục backup**: đưa cấu hình client về bản trước khi app sửa.
 - Nếu không ghi tự động được, app hiện hướng dẫn thủ công kèm nút **Copy cấu hình**.
 
+Client đã kết nối từ trước khi có `ask_claude`, `ask_codex`, `list_workspaces`, `delegate_task` sẽ thấy gợi ý **Cấp tool mới** trên thẻ (có cảnh báo vì các tool này dùng hạn mức gói hoặc tính phí).
+
+### Workspaces cho `delegate_task`
+
+![Màn hình Workspaces](docs/images/light-workspaces.png)
+
+`delegate_task` chỉ chạy trong thư mục bạn thêm ở màn hình **Workspaces**. Client chỉ thấy id và tên workspace, không thấy đường dẫn.
+
+- Mặc định **chỉ đọc**. Bật **Cho phép ghi** cần xác nhận; khi đó agent có thể sửa file trong thư mục đó, nên dùng thư mục là git repo để dễ xem và hoàn tác thay đổi.
+- Không thể dùng thư mục home, gốc ổ đĩa hay thư mục dữ liệu ModelBridge làm workspace.
+- Mỗi workspace hiện số lần đọc/ghi trong 30 ngày gần nhất.
+
 ### 4. Theo dõi token và chi phí
 
 ![Màn hình Token & chi phí](docs/images/light-usage.png)
 
-Màn hình **Token & chi phí** cho biết token vào/ra, số ảnh và số request theo ngày, tuần, tháng, và nhóm theo provider, model hoặc client (ví dụ Claude Code dùng bao nhiêu so với Codex). Số liệu là số thật provider trả về. Request không có dữ liệu được ghi **"Không rõ"**, không phải 0. Chi phí chỉ hiện khi bạn tự nhập bảng giá, và luôn có nhãn **Ước tính**: hóa đơn thật nằm ở trang billing của OpenAI và Anthropic (có liên kết trong app). Có nút **Xuất CSV**.
+Màn hình **Token & chi phí** cho biết token vào/ra, số ảnh và số request theo ngày, tuần, tháng, và nhóm theo provider, model hoặc client (ví dụ Claude Code dùng bao nhiêu so với Codex). Request qua tài khoản đã đăng nhập được tách riêng thành **Subscription** (trừ vào hạn mức gói, không bao giờ quy ra tiền); request qua API key là **API**. Số liệu là số thật provider trả về. Request không có dữ liệu được ghi **"Không rõ"**, không phải 0. Chi phí chỉ hiện khi bạn tự nhập bảng giá, và luôn có nhãn **Ước tính**: hóa đơn thật nằm ở trang billing của OpenAI và Anthropic (có liên kết trong app). Có nút **Xuất CSV**.
 
 ### 5. Chạy nền
 
@@ -70,7 +96,7 @@ Phần dưới dành cho người quen terminal hoặc máy không có giao di�
 
 - Node.js **≥ 22.13** và pnpm (qua `corepack enable`).
 - Windows 10/11 x64. macOS chưa được kiểm thử (xem [docs/TESTING.md](docs/TESTING.md)).
-- API key của OpenAI và/hoặc Anthropic.
+- Claude Code và/hoặc Codex CLI đã đăng nhập, **hoặc** API key của OpenAI và/hoặc Anthropic (nâng cao).
 
 ### Cài đặt từ mã nguồn
 
@@ -94,7 +120,41 @@ function modelbridge { node "D:\path\to\Model-Bridge\apps\local-server\dist\bin.
 alias modelbridge="node /path/to/Model-Bridge/apps/local-server/dist/bin.js"
 ```
 
-### Quickstart
+### Quickstart: dùng tài khoản Claude Code / Codex đã đăng nhập (khuyến nghị)
+
+Đây là cách khuyến nghị nếu bạn đã có gói Claude hoặc ChatGPT; phần API key ở mục sau là tùy chọn.
+
+Nếu máy đã cài và đăng nhập `claude` hoặc `codex`, ModelBridge có thể gọi chính CLI đó (provider `claude-cli`, `codex-cli`). Mức dùng sẽ trừ vào **hạn mức subscription** của bạn, không tính tiền API. ModelBridge không đọc file đăng nhập của CLI.
+
+```bash
+modelbridge provider check                    # dò CLI, phiên bản, trạng thái đăng nhập (miễn phí, không gọi model)
+modelbridge provider status codex-cli
+modelbridge provider set-path codex-cli "C:\Tools\codex.exe"   # nếu CLI không nằm trong PATH (--clear để bỏ)
+# ask_claude / ask_codex / delegate_task cần model mặc định riêng cho từng provider (--scope)
+modelbridge model refresh codex-cli && modelbridge model enable codex-cli default
+modelbridge model set-default text codex-cli default --scope codex-cli
+modelbridge model refresh claude-cli && modelbridge model enable claude-cli default
+modelbridge model set-default text claude-cli default --scope claude-cli
+modelbridge client add claude-code --grant ask_codex list_workspaces delegate_task --yes
+modelbridge client add codex --grant ask_claude list_workspaces delegate_task --yes
+modelbridge start                             # chạy server nền
+```
+
+`delegate_task` chỉ chạy trong **workspace** bạn đã đăng ký. Workspace mặc định chỉ đọc, và client chỉ thấy id, không thấy đường dẫn:
+
+```bash
+modelbridge workspace add "D:\Projects\game" --name game
+modelbridge workspace list
+modelbridge workspace allow-write <ws_id>     # cho agent SỬA file (có hỏi xác nhận; nên dùng git repo)
+modelbridge workspace deny-write <ws_id>
+modelbridge workspace rename <ws_id> <tên> / remove <ws_id> --yes
+```
+
+Client mới mặc định chỉ có các tool miễn phí (`list_available_models`, `get_model_capabilities`, `get_artifact`). Khi cấp tool tính phí, CLI hỏi xác nhận. Trong script, thêm `--yes` để bỏ qua bước hỏi.
+
+### Quickstart với API key (nâng cao, tùy chọn)
+
+Cần khi muốn tạo ảnh hoặc gọi thẳng OpenAI / Anthropic API. Mọi lời gọi tính phí vào tài khoản API của bạn.
 
 ```bash
 # 1. Lưu API key: nhập ẩn, lưu trong OS keychain, rồi test kết nối miễn phí
@@ -129,8 +189,6 @@ modelbridge status
 # ... dùng ...
 modelbridge stop
 ```
-
-Client mới mặc định chỉ có các tool miễn phí (`list_available_models`, `get_model_capabilities`, `get_artifact`). Khi cấp tool tính phí, CLI hỏi xác nhận. Trong script, thêm `--yes` để bỏ qua bước hỏi.
 
 ### Kết nối Claude Code và Codex
 
@@ -182,4 +240,5 @@ Sau đó xóa thư mục dữ liệu (`%APPDATA%\ModelBridge`) và gỡ entry `m
 - [docs/TESTING.md](docs/TESTING.md): cách chạy test, kết quả và các phần chưa kiểm thử
 - [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md): build installer, bản chưa ký, gỡ cài đặt
 - [docs/ADR/](docs/ADR/): các quyết định kỹ thuật
+- [docs/ADR/0007-cli-account-providers.md](docs/ADR/0007-cli-account-providers.md): provider dùng tài khoản Claude Code / Codex CLI (Draft)
 - [docs/ModelBridge_Local_System_Design.md](docs/ModelBridge_Local_System_Design.md): tài liệu yêu cầu gốc

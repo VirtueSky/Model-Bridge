@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Check, FolderOpen, Play } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, FolderOpen, KeyRound, Play, UserCheck } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Nav } from '@/App';
 import { BillingNotice, LoadingState, ServerStateBadge, useErrorMessage } from '@/components/common';
@@ -12,18 +12,112 @@ import { call } from '@/lib/ipc';
 import { useIpcMutation, useIpcQuery, useServerStatus } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { IntegrationCards } from '@/pages/Connections';
-import { KeyForm, PROVIDER_NAMES, TestResult } from '@/pages/Providers';
+import { AccountCard, SubscriptionNotice } from '@/components/accounts';
+import { KeyForm, PROVIDER_NAMES, TestResult, useCliAccounts } from '@/pages/Providers';
 import {
   CAPABILITIES,
   PROVIDER_SUPPORTED_CAPABILITIES,
+  isCliProvider,
   type Capability,
   type ProviderId,
 } from '@shared/domain';
 
-const STEPS = ['keys', 'test', 'models', 'output', 'server', 'connect'] as const;
+const STEPS = ['method', 'test', 'models', 'output', 'server', 'connect'] as const;
 type StepId = (typeof STEPS)[number];
+type Method = 'accounts' | 'keys';
 
 type TestResults = Partial<Record<ProviderId, { ok: boolean; errorCode: string | null; message: string }>>;
+
+function MethodOption({
+  value,
+  current,
+  onChange,
+  icon,
+  title,
+  body,
+}: {
+  value: Method;
+  current: Method;
+  onChange(m: Method): void;
+  icon: ReactNode;
+  title: string;
+  body: string;
+}) {
+  return (
+    <label
+      className={cn(
+        'flex cursor-pointer gap-3 rounded-lg border p-4',
+        current === value ? 'border-primary bg-primary/5' : 'border-border',
+      )}
+    >
+      <input
+        type="radio"
+        name="wizard-method"
+        className="mt-1"
+        checked={current === value}
+        onChange={() => onChange(value)}
+        data-testid={`wizard-method-${value}`}
+      />
+      <span className="flex flex-col gap-1">
+        <span className="flex items-center gap-2 font-medium">
+          {icon} {title}
+        </span>
+        <span className="text-sm text-muted-foreground">{body}</span>
+      </span>
+    </label>
+  );
+}
+
+function StepMethod({ method, setMethod }: { method: Method; setMethod(m: Method): void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-3">
+        <MethodOption
+          value="accounts"
+          current={method}
+          onChange={setMethod}
+          icon={<UserCheck className="size-4" />}
+          title={t('wizard.methodAccounts')}
+          body={t('wizard.methodAccountsBody')}
+        />
+        <MethodOption
+          value="keys"
+          current={method}
+          onChange={setMethod}
+          icon={<KeyRound className="size-4" />}
+          title={t('wizard.methodKeys')}
+          body={t('wizard.methodKeysBody')}
+        />
+      </div>
+      {method === 'accounts' ? <SubscriptionNotice /> : <StepKeys />}
+    </div>
+  );
+}
+
+function StepAccounts({ setResults }: { setResults(r: TestResults): void }) {
+  const { t } = useTranslation();
+  const accounts = useCliAccounts();
+  useEffect(() => {
+    if (!accounts.data) return;
+    const next: TestResults = {};
+    for (const p of accounts.data)
+      next[p.id] = {
+        ok: p.installed && p.authStatus === 'logged_in',
+        errorCode: p.installed ? (p.authStatus === 'logged_in' ? null : 'PROVIDER_AUTH_FAILED') : 'MODEL_UNAVAILABLE',
+        message: '',
+      };
+    setResults(next);
+  }, [accounts.data]);
+  if (!accounts.data) return <LoadingState label={t('wizard.testing')} />;
+  return (
+    <div className="flex flex-col gap-3">
+      {accounts.data.map((p) => (
+        <AccountCard key={p.id} p={p} compact />
+      ))}
+    </div>
+  );
+}
 
 function StepKeys() {
   const { t } = useTranslation();
@@ -102,7 +196,14 @@ function StepModels({ okProviders }: { okProviders: ProviderId[] }) {
   useEffect(() => {
     void (async () => {
       try {
-        for (const p of okProviders) await call('models:refresh', { providerId: p });
+        for (const p of okProviders) {
+          await call('models:refresh', { providerId: p });
+          if (isCliProvider(p)) {
+            // ask_claude / ask_codex / delegate_task use the provider's own default.
+            await call('models:setEnabled', { providerId: p, modelId: 'default', enabled: true });
+            await call('models:setDefault', { capability: 'text', scope: p, providerId: p, modelId: 'default' });
+          }
+        }
       } catch (err) {
         setError(message(err));
       }
@@ -223,10 +324,15 @@ export function Wizard({ onDone, nav }: { onDone(): void; nav: Nav }) {
   const { t } = useTranslation();
   const [index, setIndex] = useState(0);
   const [results, setResults] = useState<TestResults>({});
+  const [method, setMethodState] = useState<Method>('accounts');
+  const setMethod = (m: Method) => {
+    setMethodState(m);
+    setResults({});
+  };
   const setPrefs = useIpcMutation('prefs:set', ['prefs:get']);
   const step: StepId = STEPS[index]!;
   const okProviders = (Object.entries(results) as [ProviderId, { ok: boolean }][])
-    .filter(([, r]) => r.ok)
+    .filter(([p, r]) => r.ok && isCliProvider(p) === (method === 'accounts'))
     .map(([p]) => p);
   // Step 3 is blocked unless at least one provider passed the test; failed providers are excluded from it.
   const canNext = step !== 'test' || okProviders.length > 0;
@@ -259,10 +365,17 @@ export function Wizard({ onDone, nav }: { onDone(): void; nav: Nav }) {
         ))}
       </ol>
       <h2 className="mb-1 text-lg font-semibold">{t(`wizard.titles.${step}`)}</h2>
-      <p className="mb-4 text-sm text-muted-foreground">{t(`wizard.help.${step}`)}</p>
+      <p className="mb-4 text-sm text-muted-foreground">
+        {step === 'test' && method === 'accounts' ? t('wizard.help.testAccounts') : t(`wizard.help.${step}`)}
+      </p>
       <div className="flex-1" data-testid={`wizard-step-${step}`}>
-        {step === 'keys' && <StepKeys />}
-        {step === 'test' && <StepTest results={results} setResults={setResults} />}
+        {step === 'method' && <StepMethod method={method} setMethod={setMethod} />}
+        {step === 'test' &&
+          (method === 'accounts' ? (
+            <StepAccounts setResults={setResults} />
+          ) : (
+            <StepTest results={results} setResults={setResults} />
+          ))}
         {step === 'models' && <StepModels okProviders={okProviders} />}
         {step === 'output' && <StepOutput />}
         {step === 'server' && <StepServer />}
@@ -270,7 +383,7 @@ export function Wizard({ onDone, nav }: { onDone(): void; nav: Nav }) {
       </div>
       {step === 'test' && !canNext && Object.keys(results).length > 0 && (
         <Alert variant="warning" className="mt-4">
-          {t('wizard.fixKey')}
+          {method === 'accounts' ? t('wizard.fixAccount') : t('wizard.fixKey')}
         </Alert>
       )}
       <div className="mt-6 flex justify-between">

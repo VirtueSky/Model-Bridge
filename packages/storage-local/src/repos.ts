@@ -1,8 +1,10 @@
 import {
   DEFAULT_SETTINGS,
   type ArtifactRecord,
+  type AgentMode,
   type ArtifactRepo,
   type Capability,
+  type CliAuthStatus,
   type ClientRecord,
   type ClientRepo,
   type ModelDefault,
@@ -21,6 +23,7 @@ import {
   type ToolName,
   type UsageDailyRow,
 } from '@modelbridge/core';
+import { SqliteWorkspaceRepo, type WorkspacePathRules } from './workspaces.js';
 import { all, bool, get, numOrNull, run, str, strOrNull, transaction, type Db, type Row } from './db.js';
 
 const json = <T>(v: unknown, fallback: T): T => {
@@ -75,6 +78,10 @@ const toProvider = (r: Row): ProviderRecord => ({
   lastTestAt: strOrNull(r.last_test_at),
   lastTestResult: strOrNull(r.last_test_result),
   discoveredAt: strOrNull(r.discovered_at),
+  executablePath: strOrNull(r.executable_path),
+  cliVersion: strOrNull(r.cli_version),
+  authStatus: (strOrNull(r.auth_status) ?? 'unknown') as CliAuthStatus,
+  authCheckedAt: strOrNull(r.auth_checked_at),
 });
 
 const PROVIDER_COLUMNS: Record<string, string> = {
@@ -84,6 +91,10 @@ const PROVIDER_COLUMNS: Record<string, string> = {
   lastTestAt: 'last_test_at',
   lastTestResult: 'last_test_result',
   discoveredAt: 'discovered_at',
+  executablePath: 'executable_path',
+  cliVersion: 'cli_version',
+  authStatus: 'auth_status',
+  authCheckedAt: 'auth_checked_at',
 };
 
 export class SqliteProviderRepo implements ProviderRepo {
@@ -317,6 +328,8 @@ export const toRequest = (r: Row): RequestRecord => {
       r.content_input === null || r.content_input === undefined
         ? null
         : { input: str(r.content_input), output: strOrNull(r.content_output) },
+    workspaceId: strOrNull(r.workspace_id),
+    agentMode: strOrNull(r.agent_mode) as AgentMode | null,
   };
 };
 
@@ -347,11 +360,15 @@ export class SqliteRequestRepo implements RequestRepo {
       const row = get(this.db, 'SELECT client_id FROM requests WHERE id = ?', id);
       if (!row) throw new Error(`Unknown request: ${id}`);
       const u = f.usage;
+      // v3 columns are only touched for delegation requests, so this also runs on an older schema.
+      const hasAgent = f.workspaceId !== undefined || f.agentMode !== undefined;
+      const agentCols = hasAgent ? ', workspace_id = ?, agent_mode = ?' : '';
+      const agentValues = hasAgent ? [f.workspaceId ?? null, f.agentMode ?? null] : [];
       run(
         this.db,
         `UPDATE requests SET state = ?, finished_at = ?, duration_ms = ?, provider_id = ?, model_id = ?,
            input_tokens = ?, output_tokens = ?, cached_input_tokens = ?, image_count = ?, usage_source = ?,
-           error_code = ?, content_input = ?, content_output = ?
+           error_code = ?, content_input = ?, content_output = ?${agentCols}
          WHERE id = ?`,
         f.state,
         f.finishedAt,
@@ -366,6 +383,7 @@ export class SqliteRequestRepo implements RequestRepo {
         f.errorCode,
         f.content?.input ?? null,
         f.content?.output ?? null,
+        ...agentValues,
         id,
       );
       // Usage aggregates only for requests that were attributed to a provider/model.
@@ -496,9 +514,10 @@ export interface Repos {
   clients: SqliteClientRepo;
   requests: SqliteRequestRepo;
   artifacts: SqliteArtifactRepo;
+  workspaces: SqliteWorkspaceRepo;
 }
 
-export function createRepos(db: Db): Repos {
+export function createRepos(db: Db, opts: WorkspacePathRules = {}): Repos {
   return {
     settings: new SqliteSettingsRepo(db),
     providers: new SqliteProviderRepo(db),
@@ -506,5 +525,6 @@ export function createRepos(db: Db): Repos {
     clients: new SqliteClientRepo(db),
     requests: new SqliteRequestRepo(db),
     artifacts: new SqliteArtifactRepo(db),
+    workspaces: new SqliteWorkspaceRepo(db, opts),
   };
 }

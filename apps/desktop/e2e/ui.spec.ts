@@ -62,8 +62,10 @@ test('the whole sidebar and the key form work with Tab/Enter only', async () => 
     await expect(page.getByTestId(`page-${route}`)).toBeVisible();
     await page.locator(`[data-route="${route}"]`).focus();
   }
-  // Providers: Tab to the OpenAI key field, type, Enter submits (save + free test).
+  // Providers: open "Advanced (optional)" with the keyboard, Tab to the OpenAI key field, type, Enter submits.
   await page.locator('[data-route="providers"]').focus();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('advanced-api-keys').locator('summary').focus();
   await page.keyboard.press('Enter');
   for (let i = 0; i < 40; i++) {
     await page.keyboard.press('Tab');
@@ -78,12 +80,15 @@ test('the whole sidebar and the key form work with Tab/Enter only', async () => 
   expect(JSON.stringify(providers)).not.toContain(GOOD_KEY.slice(8, -4));
 });
 
-test('first-run wizard: key → test → default model → folder → server → Claude Code, then running with a default model', async () => {
+test('first-run wizard (API key, advanced): key → test → default model → folder → server → Claude Code, then running with a default model', async () => {
   data = await createTestData({ prefs: { wizardCompleted: false } });
   const cli = await installFakeCli(data, ['claude']);
   h = await launchApp(data, { ...env(), MODELBRIDGE_E2E_INTEGRATION_ENV: integrationSandbox(data, cli) });
   const { page } = h;
   await expect(page.getByTestId('wizard')).toBeVisible();
+  // Accounts are the default; the API key path is the secondary choice.
+  await expect(page.getByTestId('wizard-method-accounts')).toBeChecked();
+  await page.getByTestId('wizard-method-keys').check();
   await expect(page.getByTestId('billing-notice')).toBeVisible();
 
   await page.getByTestId('key-input-openai').fill(GOOD_KEY);
@@ -135,6 +140,7 @@ test('wizard blocks step 3 when the key fails the test', async () => {
   data = await createTestData({ prefs: { wizardCompleted: false } });
   h = await launchApp(data, env());
   const { page } = h;
+  await page.getByTestId('wizard-method-keys').check();
   await page.getByTestId('key-input-openai').fill(BAD_KEY);
   await page.getByTestId('key-save-openai').click();
   await expect(page.getByTestId('test-fail-openai')).toBeVisible();

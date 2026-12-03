@@ -27,7 +27,42 @@ import { fmtDateTime } from '@/lib/format';
 import { useIpcMutation, useIpcQuery } from '@/lib/hooks';
 import { ToolPicker, usePaidConfirm } from '@/pages/Clients';
 import { FREE_TOOLS, type ToolName } from '@shared/domain';
-import type { IntegrationId, IntegrationPreview, IntegrationView } from '@shared/ipc';
+import type { ClientView, IntegrationId, IntegrationPreview, IntegrationView } from '@shared/ipc';
+
+/** Tools added by add-cli-account-providers; older clients do not have them yet. */
+export const NEW_AGENT_TOOLS: readonly ToolName[] = ['ask_claude', 'ask_codex', 'list_workspaces', 'delegate_task'];
+
+/** Suggests granting the new agent tools to a client that predates them (never grants silently). */
+function NewToolsHint({ client }: { client: ClientView }) {
+  const { t } = useTranslation();
+  const [askPaid, dialog] = usePaidConfirm();
+  const grant = useIpcMutation('clients:setPermissions', [...INVALIDATE]);
+  const message = useErrorMessage();
+  const missing = NEW_AGENT_TOOLS.filter((x) => !client.permissions.includes(x));
+  if (client.revokedAt || missing.length === 0) return null;
+  return (
+    <Alert variant="info" data-testid={`new-tools-hint-${client.integration ?? client.id}`}>
+      {dialog}
+      <p>{t('integrations.newTools', { tools: missing.join(', ') })}</p>
+      <Button
+        size="sm"
+        variant="outline"
+        className="mt-2"
+        disabled={grant.isPending}
+        data-testid={`grant-new-tools-${client.integration ?? client.id}`}
+        onClick={async () => {
+          const tools = [...client.permissions, ...missing];
+          const confirmed = await askPaid(tools, client.permissions);
+          if (confirmed === null) return;
+          grant.mutate({ id: client.id, tools, confirmPaid: confirmed });
+        }}
+      >
+        {t('integrations.grantNewTools')}
+      </Button>
+      {grant.error && <FieldError>{message(grant.error)}</FieldError>}
+    </Alert>
+  );
+}
 
 const INVALIDATE = ['integrations:list', 'clients:list'] as const;
 
@@ -248,7 +283,15 @@ export function ConnectFlow({
   );
 }
 
-function IntegrationCard({ v, onConnect }: { v: IntegrationView; onConnect(update: boolean): void }) {
+function IntegrationCard({
+  v,
+  client,
+  onConnect,
+}: {
+  v: IntegrationView;
+  client?: ClientView | undefined;
+  onConnect(update: boolean): void;
+}) {
   const { t } = useTranslation();
   const disconnect = useIpcMutation('integrations:disconnect', [...INVALIDATE]);
   const restore = useIpcMutation('integrations:restore', [...INVALIDATE]);
@@ -290,6 +333,7 @@ function IntegrationCard({ v, onConnect }: { v: IntegrationView; onConnect(updat
         {v.detail && v.state !== 'unknown' && v.state !== 'not-installed' && (
           <p className="text-xs text-muted-foreground">{v.detail}</p>
         )}
+        {configured && client && <NewToolsHint client={client} />}
         {err && <FieldError>{err instanceof IpcError ? message(err) : String(err)}</FieldError>}
       </CardContent>
       <CardFooter className="flex-wrap">
@@ -359,6 +403,7 @@ function IntegrationCard({ v, onConnect }: { v: IntegrationView; onConnect(updat
 
 export function IntegrationCards({ only }: { only?: IntegrationId[] }) {
   const list = useIpcQuery('integrations:list', undefined, { refetchInterval: 5000 });
+  const clients = useIpcQuery('clients:list');
   const [flow, setFlow] = useState<{ v: IntegrationView; update: boolean } | null>(null);
   return (
     <>
@@ -378,7 +423,12 @@ export function IntegrationCards({ only }: { only?: IntegrationId[] }) {
             {items
               .filter((v) => !only || only.includes(v.id))
               .map((v) => (
-                <IntegrationCard key={v.id} v={v} onConnect={(update) => setFlow({ v, update })} />
+                <IntegrationCard
+                  key={v.id}
+                  v={v}
+                  client={clients.data?.find((c) => c.id === v.clientId)}
+                  onConnect={(update) => setFlow({ v, update })}
+                />
               ))}
           </div>
         )}

@@ -88,6 +88,7 @@ beforeEach(() => {
       openPath: async () => {},
       pickDirectory: async () => null,
       saveFile: async () => null,
+      launchDetached: async () => {},
     },
   };
   const home = path.join(dir, 'home');

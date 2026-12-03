@@ -1,15 +1,10 @@
 // Shared helpers: secret masking, shell-free command execution, executable
 // lookup without spawning `.cmd` files, atomic writes and config backups.
-import { execFile } from 'node:child_process';
 import {
-  accessSync,
-  constants,
-  existsSync,
   mkdirSync,
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -32,91 +27,7 @@ export function sanitize(text: string, secrets: readonly string[] = []): string 
     .replace(BEARER_RE, (_m, p: string, v: string) => `${p}${v.includes('…') ? v : maskToken(v)}`);
 }
 
-export interface RunResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-export interface Runner {
-  (
-    executable: string,
-    args: string[],
-    opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv },
-  ): Promise<RunResult>;
-}
-
-/** Runs an executable with an argv array — never through a shell — with a timeout. */
-export const runCommand: Runner = (executable, args, opts = {}) =>
-  new Promise((resolve) => {
-    execFile(
-      executable,
-      args,
-      {
-        shell: false,
-        windowsHide: true,
-        timeout: opts.timeoutMs ?? 20_000,
-        maxBuffer: 4 * 1024 * 1024,
-        env: opts.env ?? process.env,
-        encoding: 'utf8',
-      },
-      (err, stdout, stderr) => {
-        const code = err
-          ? typeof (err as { code?: unknown }).code === 'number'
-            ? (err as { code: number }).code
-            : 1
-          : 0;
-        resolve({
-          code,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr ?? '') || (err && code === 1 && !stdout ? err.message : ''),
-        });
-      },
-    );
-  });
-
-export interface Env {
-  platform: NodeJS.Platform;
-  env: NodeJS.ProcessEnv;
-  home: string;
-}
-
-function isExecutableFile(p: string, platform: NodeJS.Platform): boolean {
-  try {
-    if (!statSync(p).isFile()) return false;
-    if (platform !== 'win32') accessSync(p, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Finds an executable on PATH. On Windows only real `.exe` files are returned:
- * Node refuses to spawn `.cmd` without a shell, and we never use a shell.
- * `npmShim` resolves an npm `.cmd` shim to the native binary it wraps.
- */
-export function findExecutable(
-  name: string,
-  e: Env,
-  npmShim?: (shimDir: string) => string | null,
-): string | null {
-  const dirs = (e.env.PATH ?? e.env.Path ?? '').split(e.platform === 'win32' ? ';' : ':').filter(Boolean);
-  for (const dir of dirs) {
-    if (e.platform === 'win32') {
-      const exe = path.win32.join(dir, `${name}.exe`);
-      if (isExecutableFile(exe, e.platform)) return exe;
-      if (npmShim && existsSync(path.win32.join(dir, `${name}.cmd`))) {
-        const resolved = npmShim(dir);
-        if (resolved && isExecutableFile(resolved, e.platform)) return resolved;
-      }
-    } else {
-      const p = path.posix.join(dir, name);
-      if (isExecutableFile(p, e.platform)) return p;
-    }
-  }
-  return null;
-}
+export { findExecutable, runCommand, type Env, type RunResult, type Runner } from '@modelbridge/proc';
 
 export async function readTextIfExists(file: string): Promise<string | null> {
   try {

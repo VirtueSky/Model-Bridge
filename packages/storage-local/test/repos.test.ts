@@ -52,16 +52,19 @@ const client = (over: Partial<ClientRecord> = {}): ClientRecord => ({
 describe('settings repo', () => {
   it('returns defaults and persists updates', () => {
     expect(repos.settings.get().port).toBe(17890);
-    repos.settings.update({ port: 17891, timeoutsMs: { text: 1000, image: 2000, review: 3000 } });
+    // A value written by an older version (no ask/delegate) is merged with the new defaults.
+    repos.settings.update({ port: 17891, timeoutsMs: { text: 1000, image: 2000, review: 3000 } as never });
     expect(repos.settings.get().port).toBe(17891);
     expect(repos.settings.get().timeoutsMs.image).toBe(2000);
+    expect(repos.settings.get().timeoutsMs.delegate).toBe(900_000);
+    expect(repos.settings.get().cliConcurrency).toBe(2);
     expect(() => repos.settings.update({ nope: 1 } as never)).toThrow('Unknown setting');
   });
 });
 
 describe('provider repo', () => {
   it('has seeded providers and updates fields', () => {
-    expect(repos.providers.list().map((p) => p.id)).toEqual(['anthropic', 'openai']);
+    expect(repos.providers.list().map((p) => p.id)).toEqual(['anthropic', 'claude-cli', 'codex-cli', 'openai']);
     const p = repos.providers.update('openai', { maskedKey: 'sk-…1234', credentialRef: 'provider:openai', enabled: false });
     expect(p).toMatchObject({ maskedKey: 'sk-…1234', credentialRef: 'provider:openai', enabled: false });
   });

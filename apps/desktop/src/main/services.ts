@@ -9,6 +9,7 @@ import {
 } from '@modelbridge/local-server';
 import { createDesktopRepos, type DesktopRepos } from '@modelbridge/storage-local';
 import type { PrefsStore } from './prefs.js';
+import type { TerminalLaunch } from './terminal.js';
 import type { ServerSupervisor } from './supervisor.js';
 
 export interface Shell {
@@ -18,6 +19,8 @@ export interface Shell {
   pickDirectory(defaultPath?: string): Promise<string | null>;
   /** Shows a save dialog; returns the chosen path or null. */
   saveFile(defaultName: string): Promise<string | null>;
+  /** Starts a detached process (login terminal, design D10). */
+  launchDetached(cmd: TerminalLaunch): Promise<void>;
 }
 
 export interface Services {

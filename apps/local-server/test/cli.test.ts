@@ -170,7 +170,7 @@ describe('11.5 client commands', () => {
     await cli(['client', 'add', 'codex']);
     const denied = await cli(['client', 'grant', 'codex', 'review_code']);
     expect(denied.code).toBe(1);
-    expect(denied.err).toMatch(/billed to YOUR provider account/);
+    expect(denied.err).toMatch(/YOUR API credit or subscription quota/);
     const declined = await cli(['client', 'grant', 'codex', 'review_code'], captureIo({ interactive: true, confirm: false }));
     expect(declined.code).toBe(1);
     const ok = await cli(['client', 'grant', 'codex', 'review_code'], captureIo({ interactive: true, confirm: true }));
@@ -246,4 +246,80 @@ describe('11.7 history, artifacts and live permission changes', () => {
     );
     await c.close();
   }, 60_000);
+});
+
+describe('add-cli-account-providers 7.1: CLI provider and workspace commands', () => {
+  const FAKE = fileURLToPath(new URL('../../../packages/client-integrations/test/fixtures/fake-cli.cjs', import.meta.url));
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of ['MODELBRIDGE_CLAUDE_PATH', 'MODELBRIDGE_CODEX_PATH']) {
+      saved[k] = process.env[k];
+      // Point at nothing so the real CLIs on this machine are never used.
+      process.env[k] = join(dir, 'missing', k);
+    }
+  });
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it('reports a missing CLI with an install hint and refuses API-key commands for CLI providers', async () => {
+    const r = await cli(['provider', 'check', 'codex-cli']);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/codex-cli\s+no/);
+    expect(r.err).toContain('provider set-path codex-cli');
+    const setKey = await cli(['provider', 'set-key', 'claude-cli', '--stdin']);
+    expect(setKey.code).not.toBe(0);
+    expect(setKey.err).toContain('has no API key');
+    const bad = await cli(['provider', 'check', 'openai']);
+    expect(bad.code).not.toBe(0);
+    const list = await cli(['provider', 'list']);
+    expect(list.out).toContain('CLI session');
+  });
+
+  it.skipIf(process.platform === 'win32')('set-path validates the file and then checks version and login', async () => {
+    const notExe = await cli(['provider', 'set-path', 'codex-cli', join(dir, 'nope')]);
+    expect(notExe.code).not.toBe(0);
+    const rel = await cli(['provider', 'set-path', 'codex-cli', 'codex']);
+    expect(rel.err).toContain('absolute');
+    const exe = join(dir, 'codex');
+    const { writeFileSync, chmodSync } = await import('node:fs');
+    writeFileSync(exe, `#!/bin/sh\nFAKE_CLI_SCRIPT_MODE=1 FAKE_CLI_NAME=codex exec "${process.execPath}" "${FAKE}" "$@"\n`);
+    chmodSync(exe, 0o755);
+    const r = await cli(['provider', 'set-path', 'codex-cli', exe]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('0.171.0');
+    expect(r.out).toContain('logged_in');
+    const st = await cli(['provider', 'status', 'codex-cli']);
+    expect(st.out).toContain(exe);
+    const cleared = await cli(['provider', 'set-path', 'codex-cli', '--clear']);
+    expect(cleared.out).toContain('path cleared');
+  });
+
+  it('adds, lists, renames, allows/denies writes and removes workspaces', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'mb-cli-ws-'));
+    const folder = join(outside, 'proj');
+    mkdirSync(folder);
+    // The data dir itself is refused.
+    expect((await cli(['workspace', 'add', dir])).err).toContain('data folder');
+    const add = await cli(['workspace', 'add', folder, '--name', 'proj']);
+    expect(add.code).toBe(0);
+    const id = /(ws_[0-9A-Za-z]+)/.exec(add.out)![1]!;
+    expect((await cli(['workspace', 'list'])).out).toMatch(/proj\s+read-only/);
+    expect((await cli(['workspace', 'add', folder])).code).not.toBe(0); // duplicate
+    expect((await cli(['workspace', 'add', tmpdir().split(/[\\/]/)[0] || '/'])).code).not.toBe(0); // filesystem root
+    expect((await cli(['workspace', 'rename', id, 'game'])).out).toContain('"game"');
+    const refused = await cli(['workspace', 'allow-write', id], captureIo({ interactive: true, confirm: false }));
+    expect(refused.code).not.toBe(0);
+    expect((await cli(['workspace', 'list'])).out).toContain('read-only');
+    expect((await cli(['workspace', 'allow-write', id, '--yes'])).code).toBe(0);
+    expect((await cli(['workspace', 'list'])).out).toContain('ALLOWED');
+    expect((await cli(['workspace', 'deny-write', id])).out).toContain('read-only');
+    expect((await cli(['workspace', 'remove', id, '--yes'])).code).toBe(0);
+    expect(existsSync(folder)).toBe(true);
+    expect((await cli(['workspace', 'list'])).out).toContain('No workspaces');
+    rmSync(outside, { recursive: true, force: true });
+  });
 });

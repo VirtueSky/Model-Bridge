@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"duration_ms":25000,"num_turns":8,"result":"Fixed the off-by-one in src/pager.ts.","session_id":"00000000-0000-0000-0000-000000000000","usage":{"input_tokens":40,"cache_creation_input_tokens":6000,"cache_read_input_tokens":52000,"output_tokens":610}}

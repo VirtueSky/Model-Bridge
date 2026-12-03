@@ -70,7 +70,7 @@ describe('schema v2 migration', () => {
   it('upgrades a v1 database with data without losing anything', () => {
     const { clientId } = seedV1();
     const db = openDatabase(dataPaths(dir).db);
-    expect(currentVersion(db)).toBe(2);
+    expect(currentVersion(db)).toBeGreaterThanOrEqual(2);
     const repos = createRepos(db);
     expect(repos.settings.get().port).toBe(17999);
     expect(repos.providers.get('openai').maskedKey).toBe('sk-…WXYZ');
@@ -110,7 +110,7 @@ describe('schema v2 migration', () => {
     seedV1();
     openDatabase(dataPaths(dir).db).close(); // v2
     const db = openDatabase(dataPaths(dir).db, { migrations: V1_ONLY });
-    expect(currentVersion(db)).toBe(2);
+    expect(currentVersion(db)).toBeGreaterThanOrEqual(2);
     const repos = createRepos(db);
     const clients = new ClientService(repos.clients, ulidIds, { now: () => new Date() });
     clients.create('codex-from-old-cli', []);

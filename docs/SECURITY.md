@@ -9,6 +9,7 @@
 | Thiết bị khác trong LAN | Quét cổng | Toàn bộ server |
 | Nội dung độc hại trong prompt, code hoặc output của model (prompt injection) | Điều khiển agent và model | Quyền, cấu hình, filesystem |
 | Agent hoặc client được cấp quyền nhưng hành xử sai | Gọi tool hợp lệ | Chi phí API, dữ liệu của client khác |
+| Agent con (Claude Code / Codex chạy bởi `ask_*`, `delegate_task`) bị prompt injection | Dùng tool của CLI trong cwd của nó | File ngoài workspace, workspace chỉ đọc, hạn mức gói, việc gọi lại ModelBridge (đệ quy) |
 
 **Ngoài phạm vi**: malware chạy dưới **cùng user**. Nó có thể đọc keychain, `control.json` và cấu hình client, nên không có biện pháp ứng dụng nào ngăn được.
 
@@ -29,7 +30,7 @@
 | Không lưu prompt, code hay response mặc định; muốn lưu phải opt-in có cảnh báo và vẫn được redaction | [`request-manager.ts`](../packages/core/src/services/request-manager.ts) | `request-manager.test.ts`: *stores redacted content only when opted in*; `cli.test.ts`: *warns and requires confirmation before storing content* |
 | Artifact chỉ ghi trong thư mục được cấp quyền: realpath containment, chặn junction/symlink, tên do hệ thống sinh, ghi atomic không ghi đè, kiểm tra magic bytes và kích thước | [`artifact-files.ts`](../packages/storage-local/src/artifact-files.ts) | `storage-local/test/artifact-files.test.ts` |
 | `get_artifact` chỉ nhận id, không nhận đường dẫn; artifact của client khác báo giống "không tồn tại" | [`tools/service.ts`](../packages/core/src/tools/service.ts) | `core/test/tools.test.ts`: *hides other clients artifacts*, *rejects arbitrary paths* |
-| Không có tool shell, fetch URL hay đọc file; input schema strict (từ chối trường lạ) | [`tools/schemas.ts`](../packages/core/src/tools/schemas.ts) | `core/test/schemas.test.ts`: *exposes no field for shell, URL fetching or file paths*, *rejects unknown fields* |
+| Không có tool shell, fetch URL hay đọc file; input schema strict (từ chối trường lạ). Ngoại lệ duy nhất: `delegate_task.workspace_id`, chỉ nhận id workspace đã đăng ký | [`tools/schemas.ts`](../packages/core/src/tools/schemas.ts) | `core/test/schemas.test.ts`: *exposes no field for shell, URL fetching or file paths*, *only delegate_task.workspace_id grants filesystem access…*, *rejects unknown fields* |
 | Prompt injection trong `review_code`: code được bọc làm dữ liệu, delimiter đóng bị vô hiệu hóa; output của model không bao giờ thay đổi quyền hay cấu hình | [`tools/review.ts`](../packages/core/src/tools/review.ts) | `tools.test.ts`: *neutralises attempts to close the code block* |
 | Rate limit theo client, concurrency, hàng đợi có giới hạn, timeout | [`limits.ts`](../packages/core/src/services/limits.ts) | `request-manager.test.ts` |
 | Không tự retry generation tính phí (5xx, timeout); SDK provider chạy với `maxRetries: 0` | `request-manager.ts`, adapters | `request-manager.test.ts`: *does not retry provider errors after the request was sent* |
@@ -51,7 +52,34 @@
 | Lệnh của client (`claude`, `codex`) chạy bằng `execFile` với args mảng, không qua shell, có timeout; chỉ chạy file `.exe` thật (không spawn `.cmd`); output được che token trước khi log hay hiển thị | [`util.ts`](../packages/client-integrations/src/util.ts) `runCommand`, `findExecutable`, `sanitize` | `util.test.ts`: *passes arguments literally (no shell)…*, *sanitize*; `adapters.test.ts` (fake CLI ghi lại args) |
 | Cấp tool tính phí (thủ công hoặc khi kết nối một chạm) phải xác nhận chi phí ở cả UI và main | `handlers/data.ts` `requirePaidConfirmation` | `handlers.test.ts`: *requires cost confirmation…*; `e2e/ui.spec.ts`: *granting a paid tool asks for cost confirmation* |
 
+## Provider dùng tài khoản CLI và workspace (change `add-cli-account-providers`)
+
+Trạng thái: kiểm thử bằng CLI giả lập; **chưa** kiểm chứng với Claude Code / Codex thật ([ADR 0007](ADR/0007-cli-account-providers.md)).
+
+| Biện pháp | Cài đặt | Test |
+|---|---|---|
+| CLI chạy bằng `spawn` với argv mảng, không qua shell; prompt chỉ đi qua stdin, không bao giờ nằm trong argv | [`stream.ts`](../packages/proc/src/stream.ts) `runStreaming`, [`adapter.ts`](../packages/providers/src/cli/adapter.ts) | `packages/proc/test/stream.test.ts`: *delivers a prompt with shell metacharacters verbatim through stdin, not argv*, *handles a 100,000 character prompt*; `providers/test/cli.test.ts`: *ask: prompt only via stdin…* |
+| Lọc env của tiến trình con: bỏ `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, mọi `MODELBRIDGE_*` (không phân biệt hoa thường trên Windows); token ModelBridge không lọt sang CLI | `stream.ts` `CHILD_ENV_DENYLIST`, `filterEnv` | `stream.test.ts`: *child env does not contain denied variables*, *matches names case-insensitively on Windows* |
+| Chống đệ quy: CLI con không nạp MCP server nào (Claude `--strict-mcp-config --mcp-config {"mcpServers":{}}`, Codex `-c mcp_servers={}`), nên không thể gọi lại ModelBridge | [`claude-profile.ts`](../packages/providers/src/cli/claude-profile.ts), [`codex-profile.ts`](../packages/providers/src/cli/codex-profile.ts) | `providers/test/cli.test.ts`: *claude: MCP disabled, tool allowlist per mode, no Bash, no prompt*, *codex: MCP disabled, sandbox per mode…* |
+| Hủy, timeout hoặc vượt 8 MB output thì kill **cả cây tiến trình** (Windows `taskkill /T /F`; POSIX process group) | `stream.ts` `killTree` | `stream.test.ts`: *abort kills the child and its grandchildren*, *times out and kills the process*, *stops when output exceeds the limit*; `cli.test.ts`: *abort kills the CLI process tree* |
+| `ask_*` chạy trong thư mục tạm rỗng, không có tool (Claude `--tools ""`, Codex sandbox `read-only`) | `adapter.ts` | `cli.test.ts`: *ask: … empty temp cwd, filtered env, no tools* |
+| Workspace: chỉ nhận thư mục tồn tại, đường dẫn tuyệt đối, lưu realpath; từ chối thư mục home (và thư mục chứa nó), gốc ổ đĩa, thư mục dữ liệu ModelBridge, trùng lặp (kể cả qua symlink) | [`workspaces.ts`](../packages/storage-local/src/workspaces.ts) `validateWorkspaceRoot` | `storage-local/test/workspaces.test.ts`: *refuses the home folder, a folder containing it, a filesystem root and the data folder*, *refuses C:\ on Windows rules*, *stores the real path and refuses a duplicate root, also through a symlink* |
+| Client chỉ thấy id và tên workspace, không thấy đường dẫn; `delegate_task` chỉ nhận id đã đăng ký (đường dẫn đưa vào làm id bị từ chối trước khi chạy CLI) | [`tools/service.ts`](../packages/core/src/tools/service.ts) | `core/test/cli-providers.test.ts`: *lists workspaces without paths*, *rejects an unknown workspace and a path given as id without running the CLI*, *rejects a workspace whose folder is gone* |
+| Workspace mặc định chỉ đọc; ghi phải bật riêng và xác nhận (CLI `--yes` hoặc hỏi; desktop yêu cầu `confirm` ở cả UI và main) | `tools/service.ts`, `cli.ts`, [`handlers/accounts.ts`](../apps/desktop/src/main/handlers/accounts.ts) | `cli-providers.test.ts`: *denies write on a read-only workspace, allows it once enabled…*; `apps/desktop/test/accounts-handlers.test.ts`: *…write needs confirmation*; `e2e/accounts.spec.ts` |
+| `delegate-read`: Claude chỉ có `Read,Grep,Glob`; `delegate-write`: thêm `Edit,Write`, không có `Bash` | `claude-profile.ts` | `cli.test.ts`: *claude: MCP disabled, tool allowlist per mode, no Bash…*, *delegate-read runs in the workspace with read-only flags* |
+| Đầu ra không parse được thì trả `INTERNAL_ERROR`, không trả đầu ra thô; lỗi được redact (secret, đường dẫn home) và cắt 400 ký tự | `adapter.ts` | `cli.test.ts`: *rejects unreadable output* |
+| Nút đăng nhập mở terminal của OS với executable tuyệt đối do ModelBridge tự tìm và argv cố định từ profile (chỉ ký tự `[A-Za-z0-9._-]`); renderer không truyền được gì vào dòng lệnh; app không bao giờ nhập thông tin đăng nhập | [`terminal.ts`](../apps/desktop/src/main/terminal.ts) `loginTerminalCommand` | `accounts-handlers.test.ts`: *opens a login terminal with only the fixed profile argv; rejects bad payloads*, *builds fixed commands per platform and refuses unsafe input* |
+| Đường dẫn CLI người dùng đặt phải là đường dẫn tuyệt đối tới file thực thi | `handlers/accounts.ts`, `cli.ts`, [`exec.ts`](../packages/proc/src/exec.ts) `isExecutableFile` | `accounts-handlers.test.ts`: *set-path validates the file…*; `local-server/test/cli.test.ts` (`provider set-path`) |
+| ModelBridge không đọc, sao chép hay chuyển tiếp file đăng nhập của CLI | Thiết kế (không có mã đọc file đó) | Xem xét mã |
+
 ## Rủi ro đã biết và chấp nhận
+
+- **Chưa kiểm chứng với CLI thật** (provider `claude-cli`, `codex-cli`): flag và hình dạng output dựa trên `--help` và fixture tổng hợp. Xem "Chưa xác minh" trong [ADR 0007](ADR/0007-cli-account-providers.md).
+- **Codex `ask` dùng sandbox `read-only`**, sandbox này vẫn cho CLI **đọc file** ngoài thư mục tạm (ví dụ trong home). Prompt injection trong câu hỏi có thể khiến Codex đọc và trả nội dung file về agent gọi.
+- **Codex `delegate-write` dùng sandbox `workspace-write`**, vẫn cho chạy lệnh shell (bị giới hạn ghi trong workspace). Chưa đạt yêu cầu "không chạy lệnh shell" của spec; sẽ quyết định sau spike (chấp nhận hoặc tắt ghi cho Codex).
+- **Claude `Edit`/`Write` chỉ ghi trong cwd**: chưa xác minh với CLI thật.
+- **Codex đăng nhập bằng API key** (`codex login status` báo "API key configured", key nằm trong cấu hình của Codex chứ không phải env) thì lời gọi qua `codex-cli` có thể tính tiền API dù dashboard ghi là Subscription.
+- **Workspace bật ghi**: agent có thể sửa hoặc xóa file trong thư mục đó. Nên dùng git repo để xem và hoàn tác.
 
 - **Token nằm plaintext trong cấu hình client** (Claude Code `~/.claude.json`, Codex `config.toml`, Claude Desktop `claude_desktop_config.json`), kể cả khi ghi bằng kết nối một chạm. Đây là cơ chế mà client hỗ trợ. Token chỉ dùng được trên loopback, có thể rotate và revoke, và **không phải** provider key.
 - **Backup cấu hình client** (`<thư mục dữ liệu>/integration-backups/`) là bản sao nguyên văn file của client, nên có thể chứa token ModelBridge cũ và secret của MCP server khác mà bạn tự cấu hình. Thư mục nằm trong vùng dữ liệu riêng của user; xóa thủ công nếu không cần.

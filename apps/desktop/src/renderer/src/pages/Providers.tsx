@@ -1,5 +1,5 @@
-import { CheckCircle2, KeyRound, PlugZap, Trash2, XCircle } from 'lucide-react';
-import { useId, useState } from 'react';
+import { CheckCircle2, ChevronRight, KeyRound, PlugZap, Trash2, XCircle } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BillingNotice,
@@ -9,6 +9,7 @@ import {
   useConfirm,
   useErrorMessage,
 } from '@/components/common';
+import { AccountCard, SubscriptionNotice } from '@/components/accounts';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,9 +18,16 @@ import { FieldError, Input, Label } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { fmtDateTime } from '@/lib/format';
 import { useIpcMutation, useIpcQuery } from '@/lib/hooks';
+import { call } from '@/lib/ipc';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ProviderView } from '@shared/ipc';
 
-export const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic' } as const;
+export const PROVIDER_NAMES = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  'claude-cli': 'Claude Code (account)',
+  'codex-cli': 'Codex (account)',
+} as const;
 
 /** Key entry: the full key goes to main once and is never sent back. */
 export function KeyForm({
@@ -203,24 +211,63 @@ function ProviderCard({ p }: { p: ProviderView }) {
   );
 }
 
+/** CLI accounts; checks them once when nothing was checked yet (free: never calls a model). */
+export function useCliAccounts() {
+  const qc = useQueryClient();
+  const accounts = useIpcQuery('cli:list');
+  const checked = useRef(false);
+  useEffect(() => {
+    if (!accounts.data || checked.current) return;
+    checked.current = true;
+    if (accounts.data.some((p) => !p.checkedAt))
+      void call('cli:check', undefined)
+        .then((list) => qc.setQueryData(['cli:list', null], list))
+        .catch(() => undefined);
+  }, [accounts.data, qc]);
+  return accounts;
+}
+
 export function ProvidersPage() {
   const { t } = useTranslation();
   const providers = useIpcQuery('providers:list');
+  const accounts = useCliAccounts();
   return (
     <>
-      <PageHeader title={t('providers.title')} description={t('providers.description')} />
-      <div className="mb-4">
-        <BillingNotice />
-      </div>
-      <QueryView query={providers}>
-        {(list) => (
-          <div className="grid gap-4 xl:grid-cols-2">
-            {list.map((p) => (
-              <ProviderCard key={p.id} p={p} />
-            ))}
-          </div>
-        )}
-      </QueryView>
+      <PageHeader title={t('providers.title')} description={t('accounts.description')} />
+      <section className="mb-8 flex flex-col gap-4" aria-labelledby="accounts-heading">
+        <h2 id="accounts-heading" className="text-base font-semibold">
+          {t('accounts.title')}
+        </h2>
+        <SubscriptionNotice />
+        <QueryView query={accounts}>
+          {(list) => (
+            <div className="grid gap-4 xl:grid-cols-2">
+              {list.map((p) => (
+                <AccountCard key={p.id} p={p} />
+              ))}
+            </div>
+          )}
+        </QueryView>
+      </section>
+      <details className="group" data-testid="advanced-api-keys">
+        <summary className="mb-4 flex cursor-pointer list-none items-center gap-1.5 text-base font-semibold">
+          <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
+          {t('accounts.advanced')}
+        </summary>
+        <p className="mb-4 text-sm text-muted-foreground">{t('providers.description')}</p>
+        <div className="mb-4">
+          <BillingNotice />
+        </div>
+        <QueryView query={providers}>
+          {(list) => (
+            <div className="grid gap-4 xl:grid-cols-2">
+              {list.map((p) => (
+                <ProviderCard key={p.id} p={p} />
+              ))}
+            </div>
+          )}
+        </QueryView>
+      </details>
     </>
   );
 }

@@ -2,7 +2,7 @@
 // tested in test/usage-aggregate.test.ts. Money is integer micro-USD; token
 // costs are summed exactly as BigInt (tokens × micro-USD per 1M tokens) and
 // divided once at the end.
-import type { UsageDailyRow } from '@modelbridge/core';
+import { usageSourceOf, type UsageDailyRow } from '@modelbridge/core';
 import type { ModelPrice } from '@modelbridge/storage-local';
 import type { UsageQuery, UsageSummaryView, UsageTotalsView } from '../../shared/ipc.js';
 
@@ -85,6 +85,7 @@ export function summarize(
   const hasPrices = prices.length > 0;
 
   const totals = emptyTotals();
+  const bySource = { subscription: emptyTotals(), api: emptyTotals() };
   let costScaled = 0n;
   let pricedAny = false;
   let unpricedRequests = 0;
@@ -93,19 +94,22 @@ export function summarize(
   );
   const groups = new Map<
     string,
-    { label: string; totals: UsageTotalsView; scaled: bigint; priced: boolean }
+    { label: string; totals: UsageTotalsView; scaled: bigint; priced: boolean; sources: Set<string> }
   >();
 
   for (const r of rows) {
     add(totals, r);
+    const source = usageSourceOf(r.providerId);
+    add(bySource[source], r);
     const day = daily.get(r.day);
     if (day) add(day, r);
-    const price = priceMap.get(priceKey(r.providerId, r.modelId));
+    // Subscription usage (CLI session providers) is never turned into money.
+    const price = source === 'api' ? priceMap.get(priceKey(r.providerId, r.modelId)) : undefined;
     const scaled = price ? rowCostScaled(r, price) : 0n;
     if (price) {
       pricedAny = true;
       costScaled += scaled;
-    } else {
+    } else if (source === 'api') {
       unpricedRequests += r.requestCount - r.unknownUsageCount;
     }
     if (query.groupBy !== 'none') {
@@ -118,10 +122,11 @@ export function summarize(
       const label = query.groupBy === 'client' ? labels.clientName(r.clientId) : key;
       let g = groups.get(key);
       if (!g) {
-        g = { label, totals: emptyTotals(), scaled: 0n, priced: false };
+        g = { label, totals: emptyTotals(), scaled: 0n, priced: false, sources: new Set() };
         groups.set(key, g);
       }
       add(g.totals, r);
+      g.sources.add(source);
       if (price) {
         g.scaled += scaled;
         g.priced = true;
@@ -134,6 +139,7 @@ export function summarize(
       key,
       label: g.label,
       ...g.totals,
+      source: g.sources.size === 1 ? ([...g.sources][0] as 'subscription' | 'api') : ('mixed' as const),
       costMicros: hasPrices && g.priced ? toMicros(g.scaled) : null,
     }))
     .sort(
@@ -151,6 +157,7 @@ export function summarize(
           ? { micros: toMicros(costScaled), excludedUnknown: totals.unknownUsage, unpricedRequests }
           : null,
     },
+    bySource,
     daily: [...daily.entries()].map(([d, t]) => ({ day: d, ...t })),
     groups: groupList,
     hasPrices,

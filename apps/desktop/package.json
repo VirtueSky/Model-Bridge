@@ -29,6 +29,7 @@
     "@modelbridge/client-integrations": "workspace:*",
     "@modelbridge/core": "workspace:*",
     "@modelbridge/local-server": "workspace:*",
+    "@modelbridge/proc": "workspace:*",
     "@modelbridge/providers": "workspace:*",
     "@modelbridge/storage-local": "workspace:*",
     "@modelcontextprotocol/client": "2.4.0",

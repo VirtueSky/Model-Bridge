@@ -13,8 +13,8 @@ Tài liệu này mô tả contract của các MCP tool mà ModelBridge cung cấ
 
 - `tools/list` chỉ trả các tool vừa đang bật ở cấp server vừa được cấp cho client của token đó.
 - Gọi một tool không được phép trả tool error với mã `PERMISSION_DENIED`.
-- Client mới mặc định chỉ có các tool miễn phí: `list_available_models`, `get_model_capabilities`, `get_artifact`.
-- Các tool gọi provider có tính phí (`generate_text`, `generate_image`, `review_code`) phải được người dùng cấp quyền tường minh.
+- Client mới mặc định chỉ có các tool miễn phí: `list_available_models`, `get_model_capabilities`, `get_artifact`, `list_workspaces`.
+- Các tool tốn API credit hoặc hạn mức subscription (`generate_text`, `generate_image`, `review_code`, `ask_claude`, `ask_codex`, `delegate_task`) phải được người dùng cấp quyền tường minh.
 
 ## Kết quả thành công
 
@@ -40,9 +40,9 @@ Lỗi không bao giờ chứa stack trace, API key hay Local Access Token.
 | `INVALID_INPUT` | Input sai schema hoặc vượt giới hạn, tham số model không hỗ trợ, artifact không tồn tại |
 | `MODEL_UNAVAILABLE` | Model chưa đăng ký, đang tắt, chưa có default, hoặc provider đang tắt |
 | `CAPABILITY_UNSUPPORTED` | Model hoặc provider không có capability cần thiết |
-| `PROVIDER_AUTH_FAILED` | Chưa cấu hình API key, hoặc provider từ chối key |
+| `PROVIDER_AUTH_FAILED` | Chưa cấu hình API key, provider từ chối key, hoặc CLI (`claude-cli`/`codex-cli`) chưa đăng nhập |
 | `RATE_LIMITED` | Hàng đợi đầy, client vượt rate limit, hoặc provider trả 429 |
-| `QUOTA_EXCEEDED` | Tài khoản provider hết quota hoặc credit |
+| `QUOTA_EXCEEDED` | Tài khoản provider hết quota hoặc credit, hoặc gói subscription chạm giới hạn sử dụng |
 | `TIMEOUT` | Quá thời gian chờ đã cấu hình |
 | `CANCELLED` | Client hủy request (ngắt HTTP hoặc gửi `notifications/cancelled`) hoặc server tắt |
 | `ARTIFACT_IO_ERROR` | Thư mục output chưa cấu hình hoặc không ghi được, hoặc file artifact đã mất |
@@ -54,6 +54,9 @@ Lỗi không bao giờ chứa stack trace, API key hay Local Access Token.
 - **Retry**: server chỉ tự retry lỗi xảy ra *trước khi* request tới được provider (ví dụ `ECONNREFUSED`). Lỗi 5xx và timeout không được tự retry để tránh bị tính phí hai lần.
 - **`review_code`** chỉ gửi đúng chuỗi `code` mà client truyền vào. Nếu model trả về nội dung không parse được thì `parse_status` là `"unstructured"` và văn bản gốc nằm ở `review_text`.
 - **`get_artifact`**: artifact của client khác được báo lỗi giống hệt artifact không tồn tại.
+- **`ask_claude` / `ask_codex`** chạy Claude Code CLI / Codex CLI đã đăng nhập trên máy (provider `claude-cli` / `codex-cli`). Agent con không có tool nào và không có MCP server nào. Tốn hạn mức subscription của người dùng.
+- **`delegate_task`** chỉ nhận `workspace_id` của workspace người dùng đã đăng ký trong app hoặc bằng `modelbridge workspace add`, không nhận đường dẫn. Mặc định `mode: "read"` (không sửa được file). `mode: "write"` chỉ chạy khi người dùng đã bật quyền ghi cho workspace; agent con không có Bash/shell. `changed_files` là đường dẫn tương đối trong workspace, `null` khi không xác định được.
+- **`list_workspaces`** không bao giờ trả đường dẫn thư mục.
 
 ## Schema (sinh tự động)
 
@@ -205,7 +208,9 @@ Input schema:
       "type": "string",
       "enum": [
         "openai",
-        "anthropic"
+        "anthropic",
+        "claude-cli",
+        "codex-cli"
       ],
       "description": "Provider id. Omit to use the default model for the capability."
     }
@@ -374,7 +379,9 @@ Input schema:
       "type": "string",
       "enum": [
         "openai",
-        "anthropic"
+        "anthropic",
+        "claude-cli",
+        "codex-cli"
       ],
       "description": "Provider id. Omit to use the default model for the capability."
     },
@@ -542,7 +549,9 @@ Input schema:
       "type": "string",
       "enum": [
         "openai",
-        "anthropic"
+        "anthropic",
+        "claude-cli",
+        "codex-cli"
       ],
       "description": "Provider id. Omit to use the default model for the capability."
     },
@@ -750,7 +759,9 @@ Input schema:
       "type": "string",
       "enum": [
         "openai",
-        "anthropic"
+        "anthropic",
+        "claude-cli",
+        "codex-cli"
       ],
       "description": "Provider id. Omit to use the default model for the capability."
     },
@@ -1029,6 +1040,570 @@ Output schema (`structuredContent`):
     "size_bytes",
     "created_at",
     "inline"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `ask_claude`
+
+Ask Claude (through the user's logged-in Claude Code CLI) a question. Answer-only: the sub-agent cannot read files, run commands or use tools. Uses the user's Claude subscription quota.
+
+Annotations: `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`
+
+Input schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200000,
+      "description": "The question or instruction for the other agent."
+    },
+    "system": {
+      "description": "Optional system instructions.",
+      "type": "string",
+      "maxLength": 50000
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Model id or alias as listed by list_available_models. Omit to use the default for that agent."
+    }
+  },
+  "required": [
+    "prompt"
+  ],
+  "additionalProperties": false
+}
+```
+
+Output schema (`structuredContent`):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "provider": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "text": {
+      "type": "string"
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cached_input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "image_count": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "image_count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "request_id",
+    "provider",
+    "model",
+    "duration_ms",
+    "text",
+    "usage"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `ask_codex`
+
+Ask Codex (through the user's logged-in Codex CLI) a question. Answer-only: the sub-agent cannot read files, run commands or use tools. Uses the user's ChatGPT subscription quota.
+
+Annotations: `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`, `openWorldHint=true`
+
+Input schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200000,
+      "description": "The question or instruction for the other agent."
+    },
+    "system": {
+      "description": "Optional system instructions.",
+      "type": "string",
+      "maxLength": 50000
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Model id or alias as listed by list_available_models. Omit to use the default for that agent."
+    }
+  },
+  "required": [
+    "prompt"
+  ],
+  "additionalProperties": false
+}
+```
+
+Output schema (`structuredContent`):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "provider": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "text": {
+      "type": "string"
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cached_input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "image_count": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "image_count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "request_id",
+    "provider",
+    "model",
+    "duration_ms",
+    "text",
+    "usage"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `list_workspaces`
+
+List the workspaces the user registered for delegate_task (id, name, whether writes are allowed). Free; no paths are returned.
+
+Annotations: `readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`
+
+Input schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
+```
+
+Output schema (`structuredContent`):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "provider": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "workspaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "allow_write": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "allow_write"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "request_id",
+    "provider",
+    "model",
+    "duration_ms",
+    "workspaces"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `delegate_task`
+
+Give a task to the other agent (Claude Code or Codex) inside a workspace the user registered. Read-only by default; mode "write" works only if the user allowed writes for that workspace, and never runs shell commands. Uses the user's subscription quota.
+
+Annotations: `readOnlyHint=false`, `destructiveHint=true`, `idempotentHint=false`, `openWorldHint=true`
+
+Input schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "agent": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex"
+      ],
+      "description": "Which agent runs the task: \"claude\" (Claude Code) or \"codex\" (Codex)."
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Id of a workspace the user registered in ModelBridge (see list_workspaces). Not a path."
+    },
+    "task": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200000,
+      "description": "What the agent should do in the workspace."
+    },
+    "mode": {
+      "description": "\"read\" (default) cannot change files. \"write\" may edit files and needs the user to allow writes for the workspace.",
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Model id or alias as listed by list_available_models. Omit to use the default for that agent."
+    }
+  },
+  "required": [
+    "agent",
+    "workspace_id",
+    "task"
+  ],
+  "additionalProperties": false
+}
+```
+
+Output schema (`structuredContent`):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string"
+    },
+    "provider": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "changed_files": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "output_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cached_input_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "image_count": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "image_count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "request_id",
+    "provider",
+    "model",
+    "duration_ms",
+    "mode",
+    "summary",
+    "changed_files",
+    "usage"
   ],
   "additionalProperties": false
 }

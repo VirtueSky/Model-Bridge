@@ -16,6 +16,8 @@ import { cliShimPath, configureElectronPaths, dataDir, rendererDir, selfCliComma
 import { PrefsStore } from './prefs.js';
 import { hardenSession, isTrustedUrl, registerAppProtocol, registerPrivilegedSchemes } from './security.js';
 import { createContext, type Services } from './services.js';
+import type { TerminalLaunch } from './terminal.js';
+import { createAccountHandlers } from './handlers/accounts.js';
 import { strings } from './strings.js';
 import { ServerSupervisor } from './supervisor.js';
 import { AppTray } from './tray.js';
@@ -32,6 +34,8 @@ export interface TestHooks {
   loginItem: { openAtLogin: boolean } | null;
   serverStatus(): unknown;
   dataDir: string;
+  /** Login terminals the app would have opened (never launched in e2e). */
+  terminals: TerminalLaunch[];
 }
 
 export async function startGui(): Promise<void> {
@@ -57,7 +61,10 @@ export async function startGui(): Promise<void> {
 
   const prefs = new PrefsStore(dir);
   const t = () => strings(prefs.get().language);
-  const { ctx, desktop } = createContext(dir);
+  // e2e: CLI providers run against a sandboxed env (fake CLIs, never the developer's real logins).
+  const e2eCliEnv = e2e && process.env.MODELBRIDGE_E2E_CLI_ENV ? (JSON.parse(process.env.MODELBRIDGE_E2E_CLI_ENV) as NodeJS.ProcessEnv) : null;
+  const { ctx, desktop } = createContext(dir, e2eCliEnv ? { cliEnv: e2eCliEnv } : {});
+  const terminals: TerminalLaunch[] = [];
   const supervisor = new ServerSupervisor({
     dataDir: dir,
     logger,
@@ -86,6 +93,7 @@ export async function startGui(): Promise<void> {
         loginItem: null,
         serverStatus: () => supervisor.status,
         dataDir: dir,
+        terminals,
       }
     : null;
   if (hooks) (globalThis as { __mbTest?: TestHooks }).__mbTest = hooks;
@@ -228,6 +236,25 @@ export async function startGui(): Promise<void> {
             : await dialog.showSaveDialog(opts);
         return res.canceled ? null : (res.filePath ?? null);
       },
+      launchDetached: async (cmd) => {
+        if (e2e) {
+          terminals.push(cmd);
+          return;
+        }
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(cmd.file, cmd.args, {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false,
+            ...(cmd.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+          });
+          child.once('error', reject);
+          child.once('spawn', () => {
+            child.unref();
+            resolve();
+          });
+        });
+      },
     },
     onPrefsChanged: () => {
       tray?.setStrings(t());
@@ -240,6 +267,7 @@ export async function startGui(): Promise<void> {
     handlers: {
       ...createAppHandlers(services),
       ...createDataHandlers(services),
+      ...createAccountHandlers(services),
       ...createUsageExportHandler(services),
       ...createIntegrationHandlers(services, integrationEnvironment([...selfCliCommand(), 'bridge'], e2e)),
     },

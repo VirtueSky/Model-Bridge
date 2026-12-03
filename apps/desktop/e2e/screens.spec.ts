@@ -161,6 +161,7 @@ test('screenshots of every screen', async () => {
         'connections',
         'providers',
         'models',
+        'workspaces',
         'clients',
         'tools',
         'usage',

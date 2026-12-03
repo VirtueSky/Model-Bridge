@@ -3,10 +3,11 @@
 // objects strip unknown keys, so nothing outside the schema — e.g. a full API
 // key — can ever reach the renderer).
 import { z } from 'zod';
-import { CAPABILITIES, PROVIDER_IDS, TOOL_NAMES } from './domain.js';
+import { CAPABILITIES, CLI_PROVIDER_IDS, PROVIDER_IDS, TOOL_NAMES } from './domain.js';
 import type { InvokeChannel } from './channels.js';
 
 const providerId = z.enum(PROVIDER_IDS);
+const cliProviderId = z.enum(CLI_PROVIDER_IDS);
 const capability = z.enum(CAPABILITIES);
 const toolName = z.enum(TOOL_NAMES);
 const isoOrNull = z.string().nullable();
@@ -191,9 +192,16 @@ export type UsageQuery = z.infer<typeof usageQuery>;
 
 export const usageSummaryView = z.object({
   totals: usageTotals.extend({ cost: costView }),
+  /** Subscription = CLI session providers (never priced); API = API-key providers. */
+  bySource: z.object({ subscription: usageTotals, api: usageTotals }),
   daily: z.array(usageTotals.extend({ day })),
   groups: z.array(
-    usageTotals.extend({ key: z.string(), label: z.string(), costMicros: z.number().nullable() }),
+    usageTotals.extend({
+      key: z.string(),
+      label: z.string(),
+      source: z.enum(['subscription', 'api', 'mixed']),
+      costMicros: z.number().nullable(),
+    }),
   ),
   hasPrices: z.boolean(),
   options: z.object({
@@ -259,6 +267,42 @@ export const manualGuideView = z.object({
   snippet: z.string(),
   revealed: z.boolean(),
 });
+
+/** CLI account provider (claude-cli, codex-cli): detection, version and login state. */
+export const cliProviderView = z.object({
+  id: cliProviderId,
+  enabled: z.boolean(),
+  installed: z.boolean(),
+  /** Path chosen by the user (null = search PATH). */
+  configuredPath: z.string().nullable(),
+  /** Executable that would be used now. */
+  resolvedPath: z.string().nullable(),
+  version: z.string().nullable(),
+  /** null when the version is unknown. */
+  versionSupported: z.boolean().nullable(),
+  verifiedRange: z.tuple([z.string(), z.string()]),
+  authStatus: z.enum(['logged_in', 'logged_out', 'unknown']),
+  checkedAt: isoOrNull,
+  installUrl: z.string(),
+  usageUrl: z.string(),
+  loginCommand: z.string(),
+});
+export type CliProviderView = z.infer<typeof cliProviderView>;
+
+export const workspaceView = z.object({
+  id: z.string(),
+  name: z.string(),
+  rootPath: z.string(),
+  allowWrite: z.boolean(),
+  exists: z.boolean(),
+  createdAt: z.string(),
+  /** delegate_task runs in the last 30 days, by mode. */
+  recent: z.object({ read: z.number().int(), write: z.number().int() }),
+});
+export type WorkspaceView = z.infer<typeof workspaceView>;
+
+const workspaceId = z.string().regex(/^ws_[0-9A-Za-z]{10,40}$/);
+const workspaceName = z.string().trim().min(1).max(100);
 
 // ---------- contract ----------
 
@@ -447,6 +491,30 @@ export const ipcContract = {
   'integrations:disconnect': { request: z.object({ id: integrationId }).strict(), response: integrationView },
   'integrations:restore': { request: z.object({ id: integrationId }).strict(), response: integrationView },
   'integrations:openConfig': { request: z.object({ id: integrationId }).strict(), response: ok },
+  'cli:list': { request: empty, response: z.array(cliProviderView) },
+  /** Re-checks detection, version and login (never calls a model). */
+  'cli:check': {
+    request: z.object({ providerId: cliProviderId.optional() }).strict().optional(),
+    response: z.array(cliProviderView),
+  },
+  'cli:setPath': {
+    request: z.object({ providerId: cliProviderId, path: z.string().trim().min(1).max(1000).nullable() }).strict(),
+    response: cliProviderView,
+  },
+  /** Opens an OS terminal running the profile's fixed login command (design D10). */
+  'cli:openLogin': { request: z.object({ providerId: cliProviderId }).strict(), response: ok },
+  'workspaces:list': { request: empty, response: z.array(workspaceView) },
+  'workspaces:add': {
+    request: z.object({ rootPath: z.string().trim().min(1).max(1000), name: workspaceName.optional() }).strict(),
+    response: workspaceView,
+  },
+  'workspaces:rename': { request: z.object({ id: workspaceId, name: workspaceName }).strict(), response: workspaceView },
+  'workspaces:remove': { request: z.object({ id: workspaceId }).strict(), response: ok },
+  'workspaces:setAllowWrite': {
+    // Enabling writes needs explicit confirmation from the dialog (spec: Workspaces screen).
+    request: z.object({ id: workspaceId, allowWrite: z.boolean(), confirm: z.boolean() }).strict(),
+    response: workspaceView,
+  },
 } as const satisfies Record<InvokeChannel, { request: z.ZodType; response: z.ZodType }>;
 
 export type IpcContract = typeof ipcContract;

@@ -1,7 +1,7 @@
 import { ModelBridgeError, ProviderError, normalizeError } from '../errors.js';
 import type { Clock, IdGenerator, RequestRepo, SettingsRepo } from '../ports.js';
 import { redactor } from '../redact.js';
-import type { NormalizedUsage, ProviderId, RequestState, ToolName } from '../types.js';
+import type { AgentMode, NormalizedUsage, ProviderId, RequestState, ToolName } from '../types.js';
 import { ClientRateLimiter, ConcurrencyLimiter } from './limits.js';
 
 const CONTENT_MAX_CHARS = 20_000;
@@ -14,6 +14,8 @@ export interface RequestContext {
   setState(state: Extract<RequestState, 'validating' | 'authorized'>): void;
   setRoute(providerId: ProviderId, modelId: string): void;
   setUsage(usage: NormalizedUsage): void;
+  /** delegate_task metadata (workspace id, agent mode); stored even when content logging is off. */
+  setAgent(workspaceId: string | null, mode: AgentMode): void;
   /** Records prompt/response only when content logging is opted in. Always redacted. */
   recordContent(input: string, output: string | null): void;
   /**
@@ -136,6 +138,7 @@ export class RequestManager {
     let route: { providerId: ProviderId; modelId: string } | null = null;
     let usage: NormalizedUsage | null = null;
     let content: { input: string; output: string | null } | null = null;
+    let agent: { workspaceId: string | null; mode: AgentMode } | null = null;
     const releases: (() => void)[] = [];
     const settings = this.settings.get();
 
@@ -148,6 +151,9 @@ export class RequestManager {
       },
       setUsage: (u) => {
         usage = u;
+      },
+      setAgent: (workspaceId, mode) => {
+        agent = { workspaceId, mode };
       },
       recordContent: (input, output) => {
         if (!settings.storeContent) return;
@@ -223,6 +229,7 @@ export class RequestManager {
     }
 
     const finalRoute = route as { providerId: ProviderId; modelId: string } | null;
+    const finalAgent = agent as { workspaceId: string | null; mode: AgentMode } | null;
     this.requests.finish(requestId, {
       state,
       finishedAt: finished.toISOString(),
@@ -233,6 +240,7 @@ export class RequestManager {
       modelId: finalRoute?.modelId ?? null,
       content,
       usageDay: localDay(finished),
+      ...(finalAgent ? { workspaceId: finalAgent.workspaceId, agentMode: finalAgent.mode } : {}),
     });
 
     if (error) throw error;

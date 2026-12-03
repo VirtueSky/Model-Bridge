@@ -1,11 +1,18 @@
 import { ModelBridgeError } from '../errors.js';
 import type { ImageGenerator, ModelRepo, ProviderAdapter, ProviderAdapterRegistry, ProviderRepo, TextGenerator } from '../ports.js';
-import type { Capability, ModelRecord, ProviderId, ToolName } from '../types.js';
+import { PROVIDER_KIND, type Capability, type CliProviderId, type ModelRecord, type ProviderId, type ToolName } from '../types.js';
+
+/** `ProviderRecord.lastTestResult` of a CLI provider whose executable was not found by the last check. */
+export const CLI_NOT_INSTALLED = 'not_installed';
+export const CLI_NAMES: Record<CliProviderId, string> = { 'claude-cli': 'Claude Code', 'codex-cli': 'Codex' };
+export const CLI_LOGIN_HINT: Record<CliProviderId, string> = { 'claude-cli': 'claude auth login', 'codex-cli': 'codex login' };
 
 export const TOOL_CAPABILITY: Partial<Record<ToolName, Capability>> = {
   generate_text: 'text',
   generate_image: 'image-generation',
   review_code: 'code-review',
+  ask_claude: 'text',
+  ask_codex: 'text',
 };
 
 export interface RouteRequest {
@@ -90,7 +97,21 @@ export class ModelRouter {
         `Model "${model.modelId}" does not support "${req.capability}". Its capabilities: ${model.capabilities.join(', ') || 'none'}.`,
       );
     }
-    if (!provider.credentialRef) {
+    // Credential check depends on the provider kind (design D5). Never falls back between kinds.
+    if (PROVIDER_KIND[model.providerId] === 'cli-session') {
+      if (provider.lastTestResult === CLI_NOT_INSTALLED) {
+        throw new ModelBridgeError(
+          'MODEL_UNAVAILABLE',
+          `The ${CLI_NAMES[model.providerId as CliProviderId]} CLI was not found. Ask the user to install it, or set its path with \`modelbridge provider set-path ${model.providerId} <path>\`.`,
+        );
+      }
+      if (provider.authStatus === 'logged_out') {
+        throw new ModelBridgeError(
+          'PROVIDER_AUTH_FAILED',
+          `${CLI_NAMES[model.providerId as CliProviderId]} is not logged in. Ask the user to log in (\`${CLI_LOGIN_HINT[model.providerId as CliProviderId]}\`) and then run \`modelbridge provider check ${model.providerId}\`.`,
+        );
+      }
+    } else if (!provider.credentialRef) {
       throw new ModelBridgeError(
         'PROVIDER_AUTH_FAILED',
         `No API key is configured for ${model.providerId}. Ask the user to run \`modelbridge provider set-key ${model.providerId}\`.`,
@@ -107,6 +128,15 @@ export class ModelRouter {
       throw new ModelBridgeError('CAPABILITY_UNSUPPORTED', `Provider "${route.model.providerId}" cannot generate text.`);
     }
     return { ...route, generator: route.adapter.text };
+  }
+
+  /** Route for delegate_task: the provider's adapter must implement `agent`. */
+  resolveAgent(req: Omit<RouteRequest, 'capability'>): Route & { runner: NonNullable<ProviderAdapter['agent']> } {
+    const route = this.resolve({ ...req, capability: 'text' });
+    if (!route.adapter.agent) {
+      throw new ModelBridgeError('CAPABILITY_UNSUPPORTED', `Provider "${route.model.providerId}" cannot run delegated tasks.`);
+    }
+    return { ...route, runner: route.adapter.agent };
   }
 
   resolveImage(req: Omit<RouteRequest, 'capability'>): ImageRoute {

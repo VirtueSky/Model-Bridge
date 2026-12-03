@@ -8,6 +8,8 @@ import {
   generateTextInput,
   getArtifactInput,
   reviewCodeInput,
+  delegateTaskInput,
+  WORKSPACE_ID_RE,
 } from '../src/tools/schemas.js';
 import { TOOL_NAMES } from '../src/types.js';
 
@@ -41,14 +43,15 @@ describe('tool input schemas', () => {
     expect(generateTextInput.safeParse({ prompt: 'x', provider: 'gemini' }).success).toBe(false);
   });
 
-  it('defines all six tools with JSON-schema-convertible schemas and annotations', () => {
+  it('defines all tools with JSON-schema-convertible schemas and annotations', () => {
     expect(Object.keys(TOOL_DEFINITIONS).sort()).toEqual([...TOOL_NAMES].sort());
     for (const def of Object.values(TOOL_DEFINITIONS)) {
       const input = z.toJSONSchema(def.input, { io: 'input' }) as { type: string; additionalProperties?: boolean };
       expect(input.type).toBe('object');
       expect(input.additionalProperties).toBe(false);
       expect(z.toJSONSchema(def.output, { io: 'output' })).toHaveProperty('type', 'object');
-      expect(def.annotations.destructiveHint).toBe(false);
+      // delegate_task in write mode may edit files in a registered workspace.
+      expect(def.annotations.destructiveHint).toBe(def.name === 'delegate_task');
     }
     expect(TOOL_DEFINITIONS.generate_image.annotations.openWorldHint).toBe(true);
     expect(TOOL_DEFINITIONS.list_available_models.annotations.readOnlyHint).toBe(true);
@@ -59,7 +62,22 @@ describe('tool input schemas', () => {
       const props = Object.keys(
         (z.toJSONSchema(def.input, { io: 'input' }) as { properties?: object }).properties ?? {},
       );
-      for (const p of props) expect(p).not.toMatch(/command|shell|url|path|file/i);
+      for (const p of props) expect(p).not.toMatch(/command|shell|url|path|file|dir|folder|cwd/i);
     }
+  });
+
+  it('only delegate_task.workspace_id grants filesystem access, and it accepts registered ids only', () => {
+    // Spec mcp-tools "No arbitrary execution surface": the single controlled exception.
+    const fsFields = Object.values(TOOL_DEFINITIONS).flatMap((def) => {
+      const props = Object.keys((z.toJSONSchema(def.input, { io: 'input' }) as { properties?: object }).properties ?? {});
+      return props.filter((p) => /workspace/i.test(p)).map((p) => `${def.name}.${p}`);
+    });
+    expect(fsFields).toEqual(['delegate_task.workspace_id']);
+    expect(WORKSPACE_ID_RE.test('ws_01JABCDEFGHJKMNPQRSTVWXYZ')).toBe(true);
+    for (const bad of ['C:\\Windows', '/etc', '../ws_01JABCDEFGHJKMNPQRSTVWXYZ', 'ws_../../x', '~']) {
+      expect(WORKSPACE_ID_RE.test(bad)).toBe(false);
+    }
+    expect(delegateTaskInput.safeParse({ agent: 'codex', workspace_id: 'ws_x', task: 't', cwd: '/' }).success).toBe(false);
+    expect(delegateTaskInput.safeParse({ agent: 'gemini', workspace_id: 'ws_x', task: 't' }).success).toBe(false);
   });
 });

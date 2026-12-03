@@ -1,21 +1,28 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { Command, Option } from 'commander';
 import {
   CAPABILITIES,
   DEFAULT_SETTINGS,
   ModelBridgeError,
   PAID_TOOLS,
+  CLI_NAMES,
+  CLI_NOT_INSTALLED,
+  CLI_PROVIDER_IDS,
   PROVIDER_IDS,
   TOOL_NAMES,
+  isCliProvider,
   isToolName,
   maskSecret,
   redact,
   type Capability,
+  type CliProviderId,
   type ProviderId,
   type ToolName,
 } from '@modelbridge/core';
+import { inVerifiedRange as compareVersionRange } from '@modelbridge/providers';
+import { isExecutableFile } from '@modelbridge/proc';
 import { credentialRef, dataPaths, resolveDataDir } from '@modelbridge/storage-local';
 import { runBridge } from './bridge.js';
 import { CliError, cliStdin, connectionGuide, processIo, selfCommand, table, type Io } from './cli-io.js';
@@ -45,6 +52,20 @@ async function withApp<T>(cmd: Command, fn: (app: AppContext) => Promise<T> | T)
 function parseProvider(v: string): ProviderId {
   if (!(PROVIDER_IDS as readonly string[]).includes(v)) throw new CliError(`Unknown provider "${v}". Use: ${PROVIDER_IDS.join(', ')}.`);
   return v as ProviderId;
+}
+
+function parseCliProvider(v: string): CliProviderId {
+  const p = parseProvider(v);
+  if (!isCliProvider(p)) throw new CliError(`"${v}" is not a CLI account provider. Use: ${CLI_PROVIDER_IDS.join(', ')}.`);
+  return p;
+}
+
+function parseApiKeyProvider(v: string): ProviderId {
+  const p = parseProvider(v);
+  if (isCliProvider(p)) {
+    throw new CliError(`${p} uses the logged-in ${CLI_NAMES[p]} CLI and has no API key. Use \`modelbridge provider check ${p}\` instead.`);
+  }
+  return p;
 }
 
 function parseCapabilities(v: string): Capability[] {
@@ -291,7 +312,9 @@ export function buildProgram(io: Io = processIo): Command {
     });
 
   // ----- providers -----
-  const provider = program.command('provider').description('manage provider API keys (stored in the OS credential store)');
+  const provider = program
+    .command('provider')
+    .description('manage providers: CLI account sessions (claude-cli, codex-cli) and optional API keys');
 
   provider
     .command('list')
@@ -301,7 +324,7 @@ export function buildProgram(io: Io = processIo): Command {
         const rows = app.repos.providers.list().map((p) => ({
           provider: p.id,
           enabled: p.enabled ? 'yes' : 'no',
-          key: p.maskedKey ?? (p.credentialRef ? 'set' : 'not set'),
+          key: isCliProvider(p.id) ? `CLI session (${p.lastTestResult === CLI_NOT_INSTALLED ? 'not installed' : (p.authStatus ?? 'unknown')})` : (p.maskedKey ?? (p.credentialRef ? 'set' : 'not set')),
           'last test': p.lastTestResult ? `${p.lastTestResult} (${p.lastTestAt})` : '',
         }));
         for (const l of table(rows, ['provider', 'enabled', 'key', 'last test'])) io.out(l);
@@ -309,6 +332,10 @@ export function buildProgram(io: Io = processIo): Command {
     );
 
   const runTest = async (app: AppContext, id: ProviderId) => {
+    if (isCliProvider(id)) {
+      await app.refreshCliStatus(id);
+      return app.adapters[id]!.testConnection(AbortSignal.timeout(30_000));
+    }
     const adapter = app.adapters[id]!;
     const result = await adapter.testConnection(AbortSignal.timeout(30_000));
     app.repos.providers.update(id, { lastTestAt: new Date().toISOString(), lastTestResult: result.ok ? 'ok' : (result.errorCode ?? 'failed') });
@@ -321,7 +348,7 @@ export function buildProgram(io: Io = processIo): Command {
     .option('--stdin', 'read the key from standard input')
     .option('--no-test', 'skip the free connection test')
     .action(async (id: string, opts: { stdin?: boolean; test: boolean }, cmd: Command) => {
-      const pid = parseProvider(id);
+      const pid = parseApiKeyProvider(id);
       const key = await io.readSecret(`${pid} API key: `, Boolean(opts.stdin));
       if (!key || /\s/.test(key) || key.length < 20) throw new CliError('That does not look like an API key (empty, too short or contains spaces).');
       await withApp(cmd, async (app) => {
@@ -341,7 +368,7 @@ export function buildProgram(io: Io = processIo): Command {
     .description('delete the stored API key')
     .option('-y, --yes', 'do not ask for confirmation')
     .action(async (id: string, opts: { yes?: boolean }, cmd: Command) => {
-      const pid = parseProvider(id);
+      const pid = parseApiKeyProvider(id);
       await confirmOrFail(io, opts.yes, `Delete the ${pid} API key from the OS credential store?`);
       await withApp(cmd, async (app) => {
         await app.credentials.delete(pid);
@@ -360,6 +387,70 @@ export function buildProgram(io: Io = processIo): Command {
         io.out(`OK — ${r.message}`);
       }),
     );
+
+  const printCliStatus = (app: AppContext, ids: readonly CliProviderId[]) => {
+    const rows = ids.map((id) => {
+      const p = app.repos.providers.get(id);
+      const adapter = app.cli[id];
+      const installed = p.lastTestResult !== CLI_NOT_INSTALLED;
+      const range = adapter?.profile.versionRange;
+      const verified = p.cliVersion && range ? (adapter && compareVersionRange(p.cliVersion, range) ? 'yes' : 'NOT VERIFIED') : '';
+      return {
+        provider: id,
+        installed: installed ? 'yes' : 'no',
+        path: installed ? (adapter?.resolveExecutable() ?? p.executablePath ?? '') : '',
+        version: p.cliVersion ?? '',
+        verified,
+        login: installed ? (p.authStatus ?? 'unknown') : '',
+        checked: p.authCheckedAt ?? 'never',
+      };
+    });
+    for (const l of table(rows, ['provider', 'installed', 'path', 'version', 'verified', 'login', 'checked'])) io.out(l);
+    for (const id of ids) {
+      const p = app.repos.providers.get(id);
+      const adapter = app.cli[id];
+      if (p.lastTestResult === CLI_NOT_INSTALLED) {
+        io.err(`${CLI_NAMES[id]} CLI not found. Install it (${adapter?.profile.installUrl ?? ''}) or run \`modelbridge provider set-path ${id} <path>\`.`);
+      } else if (p.authStatus === 'logged_out') {
+        io.err(`${CLI_NAMES[id]} is not logged in. Run \`${adapter?.profile.login.display ?? 'login'}\` in a terminal, then \`modelbridge provider check ${id}\`.`);
+      }
+    }
+  };
+
+  provider
+    .command('status [provider]')
+    .description('show the stored status of the CLI account providers (claude-cli, codex-cli)')
+    .action(async (id: string | undefined, _o: unknown, cmd: Command) =>
+      withApp(cmd, (app) => printCliStatus(app, id ? [parseCliProvider(id)] : CLI_PROVIDER_IDS)),
+    );
+
+  provider
+    .command('check [provider]')
+    .description('re-check CLI detection, version and login state (free: never calls a model)')
+    .action(async (id: string | undefined, _o: unknown, cmd: Command) =>
+      withApp(cmd, async (app) => {
+        const ids = id ? [parseCliProvider(id)] : CLI_PROVIDER_IDS;
+        for (const pid of ids) await app.refreshCliStatus(pid);
+        printCliStatus(app, ids);
+      }),
+    );
+
+  provider
+    .command('set-path <provider> [path]')
+    .description('use this executable for a CLI provider instead of searching PATH (--clear to undo)')
+    .option('--clear', 'forget the configured path')
+    .action(async (id: string, file: string | undefined, opts: { clear?: boolean }, cmd: Command) => {
+      const pid = parseCliProvider(id);
+      if (!opts.clear && !file) throw new CliError('Pass the path to the executable, or --clear.');
+      if (file && !isAbsolute(file)) throw new CliError('The path must be absolute.');
+      if (file && !isExecutableFile(file)) throw new CliError(`"${file}" is not an executable file.`);
+      await withApp(cmd, async (app) => {
+        app.repos.providers.update(pid, { executablePath: opts.clear ? null : file! });
+        await app.refreshCliStatus(pid);
+        io.out(opts.clear ? `${pid}: path cleared, using PATH.` : `${pid}: using ${file}.`);
+        printCliStatus(app, [pid]);
+      });
+    });
 
   for (const [name, enabled] of [
     ['enable', true],
@@ -520,13 +611,102 @@ export function buildProgram(io: Io = processIo): Command {
       }),
     );
 
+  // ----- workspaces (delegate_task) -----
+  const workspace = program
+    .command('workspace')
+    .description('manage workspaces where delegate_task may run an agent (read-only unless you allow writes)');
+
+  const wsRows = (app: AppContext) =>
+    app.repos.workspaces.list().map((w) => ({
+      id: w.id,
+      name: w.name,
+      write: w.allowWrite ? 'ALLOWED' : 'read-only',
+      folder: w.rootPath,
+      exists: app.repos.workspaces.rootExists(w.id) ? 'yes' : 'MISSING',
+    }));
+
+  workspace
+    .command('add <folder>')
+    .description('register a project folder (read-only by default)')
+    .option('--name <name>', 'display name (default: folder name)')
+    .action(async (folder: string, opts: { name?: string }, cmd: Command) =>
+      withApp(cmd, (app) => {
+        const abs = resolvePath(folder);
+        const w = app.repos.workspaces.add({ name: opts.name ?? basename(abs), rootPath: abs });
+        io.out(`Registered workspace ${w.id} "${w.name}" (read-only) → ${w.rootPath}`);
+      }),
+    );
+
+  workspace
+    .command('list')
+    .description('list registered workspaces')
+    .action(async (_o: unknown, cmd: Command) =>
+      withApp(cmd, (app) => {
+        const rows = wsRows(app);
+        if (!rows.length) io.out('No workspaces. Add one with `modelbridge workspace add <folder>`.');
+        else for (const l of table(rows, ['id', 'name', 'write', 'exists', 'folder'])) io.out(l);
+      }),
+    );
+
+  workspace
+    .command('rename <id> <name>')
+    .description('rename a workspace')
+    .action(async (id: string, name: string, _o: unknown, cmd: Command) =>
+      withApp(cmd, (app) => {
+        const w = app.repos.workspaces.rename(id, name);
+        io.out(`Renamed ${w.id} to "${w.name}".`);
+      }),
+    );
+
+  workspace
+    .command('remove <id>')
+    .description('unregister a workspace (the folder is not touched)')
+    .option('-y, --yes', 'do not ask for confirmation')
+    .action(async (id: string, opts: { yes?: boolean }, cmd: Command) =>
+      withApp(cmd, async (app) => {
+        const w = app.repos.workspaces.get(id);
+        if (!w) throw new CliError(`Workspace "${id}" was not found.`);
+        await confirmOrFail(io, opts.yes, `Unregister workspace "${w.name}"? Files are not deleted.`);
+        app.repos.workspaces.remove(id);
+        io.out(`Removed workspace ${id}.`);
+      }),
+    );
+
+  workspace
+    .command('allow-write <id>')
+    .description('let delegate_task edit files in this workspace (no shell commands)')
+    .option('-y, --yes', 'confirm without prompting')
+    .action(async (id: string, opts: { yes?: boolean }, cmd: Command) =>
+      withApp(cmd, async (app) => {
+        const w = app.repos.workspaces.get(id);
+        if (!w) throw new CliError(`Workspace "${id}" was not found.`);
+        await confirmOrFail(
+          io,
+          opts.yes,
+          `Allow AI agents called through ModelBridge to EDIT files in "${w.name}" (${w.rootPath})? Use a git repository so changes can be reviewed and undone. Continue?`,
+        );
+        app.repos.workspaces.setAllowWrite(id, true);
+        io.out(`Writes allowed in "${w.name}".`);
+      }),
+    );
+
+  workspace
+    .command('deny-write <id>')
+    .description('make a workspace read-only again')
+    .action(async (id: string, _o: unknown, cmd: Command) =>
+      withApp(cmd, (app) => {
+        const w = app.repos.workspaces.setAllowWrite(id, false);
+        io.out(`"${w.name}" is read-only.`);
+      }),
+    );
+
   // ----- clients -----
   const client = program.command('client').description('manage MCP clients and their local access tokens');
 
   const paidWarning = (tools: ToolName[]) => {
     const paid = tools.filter((t) => PAID_TOOLS.includes(t));
     return paid.length
-      ? `Granting ${paid.join(', ')} lets this client make API calls billed to YOUR provider account. Continue?`
+      ? `Granting ${paid.join(', ')} lets this client spend YOUR API credit or subscription quota. Continue?`
       : null;
   };
 

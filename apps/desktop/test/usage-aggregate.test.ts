@@ -152,3 +152,28 @@ describe('usage summary', () => {
     expect(s.totals.cost?.unpricedRequests).toBe(6);
   });
 });
+
+describe('subscription usage (add-cli-account-providers 8.5)', () => {
+  it('50 codex-cli requests / 200k tokens show under Subscription with no money, even if a price exists', () => {
+    const rows = [
+      row({ providerId: 'codex-cli', modelId: 'default', requestCount: 50, inputTokens: 150_000, outputTokens: 50_000 }),
+      row({ requestCount: 2, inputTokens: 1_000_000, outputTokens: 100_000 }),
+    ];
+    const prices = [price({}), price({ providerId: 'codex-cli', modelId: 'default' })];
+    const s = summarize(rows, prices, { from: '2026-12-01', to: '2026-12-01', groupBy: 'provider' }, labels);
+    expect(s.bySource.subscription).toMatchObject({ requests: 50, inputTokens: 150_000, outputTokens: 50_000 });
+    expect(s.bySource.api).toMatchObject({ requests: 2 });
+    // Only the API row is priced: 3 + 1.5 USD.
+    expect(s.totals.cost).toMatchObject({ micros: 4_500_000, unpricedRequests: 0 });
+    const sub = s.groups.find((g) => g.key === 'codex-cli')!;
+    expect(sub).toMatchObject({ source: 'subscription', costMicros: null });
+    expect(s.groups.find((g) => g.key === 'anthropic')).toMatchObject({ source: 'api', costMicros: 4_500_000 });
+  });
+
+  it('subscription-only usage never produces a cost and is not counted as unpriced', () => {
+    const rows = [row({ providerId: 'claude-cli', modelId: 'default', requestCount: 3, inputTokens: 10 })];
+    const s = summarize(rows, [price({})], { from: '2026-12-01', to: '2026-12-01', groupBy: 'client' }, labels);
+    expect(s.totals.cost).toBeNull();
+    expect(s.groups[0]!.source).toBe('subscription');
+  });
+});

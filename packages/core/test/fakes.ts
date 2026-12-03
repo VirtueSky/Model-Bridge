@@ -61,7 +61,7 @@ export class MemSettings implements SettingsRepo {
 
 export class MemProviders implements ProviderRepo {
   rows = new Map<ProviderId, ProviderRecord>(
-    (['openai', 'anthropic'] as const).map((id) => [
+    (['openai', 'anthropic', 'claude-cli', 'codex-cli'] as const).map((id) => [
       id,
       { id, enabled: true, credentialRef: null, maskedKey: null, lastTestAt: null, lastTestResult: null, discoveredAt: null },
     ]),
@@ -156,6 +156,7 @@ export class MemRequests implements RequestRepo {
       providerId: f.providerId,
       modelId: f.modelId,
       content: f.content,
+      ...(f.agentMode !== undefined ? { workspaceId: f.workspaceId ?? null, agentMode: f.agentMode } : {}),
     });
     if (f.providerId && f.modelId && f.usage) {
       let row = this.usage.find(

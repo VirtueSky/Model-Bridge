@@ -17,6 +17,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.16.0",
     "@modelbridge/core": "workspace:*",
-    "openai": "7.69.0"
+    "openai": "7.69.0",
+    "@modelbridge/proc": "workspace:*"
   }
 }

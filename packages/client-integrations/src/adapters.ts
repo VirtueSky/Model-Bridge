@@ -235,31 +235,8 @@ export function claudeCodeAdapter(deps: AdapterDeps): ClientAdapter {
 
 // ---------------------------------------------------------------------- Codex
 
-/** Native codex.exe inside an npm global install (the `.cmd` shim cannot be spawned without a shell). */
-export function codexFromNpmShim(arch: string) {
-  const triple = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
-  const pkg = `codex-win32-${arch === 'arm64' ? 'arm64' : 'x64'}`;
-  return (shimDir: string): string | null => {
-    const candidates = [
-      path.win32.join(
-        shimDir,
-        'node_modules',
-        '@openai',
-        'codex',
-        'node_modules',
-        '@openai',
-        pkg,
-        'vendor',
-        triple,
-        'bin',
-        'codex.exe',
-      ),
-      path.win32.join(shimDir, 'node_modules', '@openai', pkg, 'vendor', triple, 'bin', 'codex.exe'),
-      path.win32.join(shimDir, 'node_modules', '@openai', 'codex', 'vendor', triple, 'codex', 'codex.exe'),
-    ];
-    return candidates.find((c) => existsSync(c)) ?? null;
-  };
-}
+export { codexFromNpmShim } from '@modelbridge/proc';
+import { codexFromNpmShim } from '@modelbridge/proc';
 
 export function codexAdapter(deps: AdapterDeps & { arch?: string }): ClientAdapter {
   const run = deps.run ?? runCommand;

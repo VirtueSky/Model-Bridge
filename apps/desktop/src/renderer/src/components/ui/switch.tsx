@@ -7,6 +7,7 @@ export interface SwitchProps {
   id?: string;
   'aria-label'?: string;
   'aria-labelledby'?: string;
+  'data-testid'?: string;
 }
 
 export function Switch({ checked, onCheckedChange, disabled, ...rest }: SwitchProps) {

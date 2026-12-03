@@ -139,6 +139,8 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
     }
   };
   prune();
+  // Refresh CLI provider status in the background (never calls a model).
+  void app.refreshCliStatus().catch((err: unknown) => logger.warn('cli status refresh failed', { err }));
   const pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
   pruneTimer.unref();
 

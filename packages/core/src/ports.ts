@@ -1,4 +1,5 @@
 import type {
+  AgentMode,
   ArtifactRecord,
   Capability,
   ClientRecord,
@@ -11,6 +12,7 @@ import type {
   RequestState,
   Settings,
   UsageDailyRow,
+  WorkspaceRecord,
 } from './types.js';
 
 // ---------- Storage ports (implemented by @modelbridge/storage-local) ----------
@@ -57,6 +59,8 @@ export interface RequestFinish {
   content: RequestRecord['content'];
   /** Local calendar day (YYYY-MM-DD) the usage is attributed to. */
   usageDay: string;
+  workspaceId?: string | null;
+  agentMode?: AgentMode | null;
 }
 
 export interface RequestQuery {
@@ -82,6 +86,22 @@ export interface ArtifactRepo {
   get(id: string): ArtifactRecord | null;
   list(limit?: number): ArtifactRecord[];
   remove(id: string): void;
+}
+
+/**
+ * Registered workspaces for delegate_task. Implementations validate the root
+ * path (exists, realpath, not a drive root, home or the ModelBridge data dir).
+ * Never writable over MCP.
+ */
+export interface WorkspaceRepo {
+  list(): WorkspaceRecord[];
+  get(id: string): WorkspaceRecord | null;
+  add(input: { name: string; rootPath: string }): WorkspaceRecord;
+  rename(id: string, name: string): WorkspaceRecord;
+  setAllowWrite(id: string, allowWrite: boolean): WorkspaceRecord;
+  remove(id: string): void;
+  /** True when the root folder still exists and is a directory. */
+  rootExists(id: string): boolean;
 }
 
 export interface CredentialStore {
@@ -171,6 +191,26 @@ export interface TextGenerator {
   generateText(req: TextRequest, signal: AbortSignal): Promise<TextResult>;
 }
 
+export interface AgentTaskRequest {
+  mode: Exclude<AgentMode, 'ask'>;
+  /** Absolute workspace root resolved by ToolService; never supplied by the client. */
+  cwd: string;
+  task: string;
+  model: string;
+}
+
+export interface AgentTaskResult {
+  summary: string;
+  usage: NormalizedUsage;
+  /** Workspace-relative paths changed in write mode; null when unknown. */
+  changedFiles: string[] | null;
+}
+
+/** Runs an agent with file access inside a workspace (CLI providers only, design D7). */
+export interface AgentRunner {
+  runTask(req: AgentTaskRequest, signal: AbortSignal): Promise<AgentTaskResult>;
+}
+
 export interface ImageGenerator {
   generateImage(req: ImageRequest, signal: AbortSignal): Promise<ImageResult>;
 }
@@ -187,6 +227,7 @@ export interface ProviderAdapter {
   validateModel(modelId: string, signal: AbortSignal): Promise<boolean>;
   readonly text?: TextGenerator;
   readonly image?: ImageGenerator;
+  readonly agent?: AgentRunner;
 }
 
 export type ProviderAdapterRegistry = Partial<Record<ProviderId, ProviderAdapter>>;

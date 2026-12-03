@@ -4,6 +4,7 @@ export const ROUTES_FOR_TEST = [
   'connections',
   'providers',
   'models',
+  'workspaces',
   'clients',
   'tools',
   'usage',

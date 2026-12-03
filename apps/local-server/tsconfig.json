@@ -3,5 +3,5 @@
   "compilerOptions": { "composite": true, "rootDir": "src", "outDir": "dist", "tsBuildInfoFile": "dist/.tsbuildinfo" },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/providers" }, { "path": "../../packages/storage-local" }]
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/providers" }, { "path": "../../packages/storage-local" }, { "path": "../../packages/proc" }]
 }

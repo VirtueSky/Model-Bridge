@@ -1,4 +1,4 @@
-import type { vi } from './vi';
+import type { vi } from './vi.js';
 
 type Messages<T> = { [K in keyof T]: T[K] extends string ? string : Messages<T[K]> };
 
@@ -25,6 +25,7 @@ export const en: Messages<typeof vi> = {
     connections: 'Connections',
     providers: 'Providers',
     models: 'Models',
+    workspaces: 'Workspaces',
     clients: 'Clients',
     tools: 'Tools',
     usage: 'Tokens & cost',
@@ -100,6 +101,62 @@ export const en: Messages<typeof vi> = {
       'The {{provider}} key will be deleted from the secure store. Tools that use this provider will stop working.',
     checkKeyAt: 'Check or create a key on',
     keysPage: 'the {{provider}} API keys page',
+  },
+  accounts: {
+    title: 'Logged-in accounts',
+    description:
+      'ModelBridge can use the Claude Code and Codex CLIs you are already logged in to. No API key needed; it never reads their login files.',
+    subscriptionTitle: 'Uses your subscription quota',
+    subscriptionBody:
+      'Calls through ModelBridge count against the same Claude or ChatGPT plan limits as using Claude Code or Codex directly. There is no per-call charge, but you can hit the plan limit sooner.',
+    notChecked: 'Not checked',
+    notInstalled: 'Not installed',
+    notInstalledBody: 'The CLI was not found on PATH. Install it, or enter the path to the executable below.',
+    installGuide: 'Installation guide',
+    version: 'Version',
+    versionUnverified: 'This version has not been verified with ModelBridge yet (verified: {{range}}). It may still work.',
+    auth: { logged_in: 'Logged in', logged_out: 'Not logged in', unknown: 'Login state unknown' },
+    loginHint: 'Log in with "{{command}}" in a terminal, then click "Check again".',
+    login: 'Log in (opens a terminal)',
+    loginOpened: 'A terminal opened with the login command. When you are done, click "Check again".',
+    recheck: 'Check again',
+    checking: 'Checking…',
+    checkedAt: 'Checked',
+    usagePage: 'View plan usage',
+    pathLabel: 'Executable path (optional)',
+    pathPlaceholder: 'Found automatically on PATH',
+    pathHelp: 'Only needed when the CLI is not on PATH. Leave empty and save to search PATH again.',
+    usePath: 'Use this path',
+    usePATH: 'Use PATH',
+    advanced: 'Advanced (optional): API keys',
+  },
+  workspaces: {
+    title: 'Workspaces',
+    description:
+      'Folders where delegate_task may run Claude or Codex as an agent. Read-only unless you allow writes. Clients only see the workspace id and name, never the path.',
+    add: 'Add folder…',
+    nameOptional: 'Name (optional)',
+    name: 'Name',
+    folder: 'Folder',
+    recent: 'delegate_task (30 days)',
+    recentCounts: '{{read}} read · {{write}} write',
+    allowWrite: 'Allow writes',
+    readOnly: 'Read-only',
+    writeAllowed: 'Writes allowed',
+    allowWriteTitle: 'Allow agents to edit files?',
+    allowWriteBody:
+      'Claude or Codex, called through ModelBridge, will be able to create and edit files in "{{name}}". They cannot run shell commands.',
+    allowWriteGit: 'Use a git repository so you can review and undo changes.',
+    allowWriteConfirm: 'Allow writes',
+    rename: 'Rename',
+    remove: 'Remove',
+    removeTitle: 'Remove workspace?',
+    removeBody: '"{{name}}" will no longer be available to delegate_task. The folder and its files are not touched.',
+    missing: 'Folder missing',
+    empty: 'No workspaces yet',
+    emptyHelp: 'Add a project folder so agents can delegate tasks to Claude or Codex there.',
+    privacy:
+      'Your home folder, drive roots and the ModelBridge data folder cannot be workspaces.',
   },
   models: {
     title: 'Models',
@@ -277,6 +334,9 @@ export const en: Messages<typeof vi> = {
       'This is only an estimate from the prices you entered. Your real invoice is on the provider’s billing page.',
     excludedUnknown: '{{count}} request(s) without token data are excluded from the estimate.',
     unpriced: '{{count}} request(s) for models without a price are not included.',
+    source: { subscription: 'Subscription', api: 'API' },
+    subscriptionHelp: 'Claude Code / Codex accounts — counted against your plan, no price',
+    apiHelp: 'API keys — billed by the provider',
     noPrices: 'No price table',
     noPricesHint:
       'No amounts are shown because no prices are set. Enter per-model prices below to estimate cost.',
@@ -312,6 +372,8 @@ export const en: Messages<typeof vi> = {
     title: 'Connections',
     description:
       'Connect Claude Code, Codex or Claude Desktop to ModelBridge with one click — always with a preview, a backup and undo.',
+    newTools: 'New tools are available for this client: {{tools}}.',
+    grantNewTools: 'Grant new tools',
     name: { 'claude-code': 'Claude Code', codex: 'Codex', 'claude-desktop': 'Claude Desktop' },
     state: {
       'not-installed': 'Not installed',
@@ -370,7 +432,7 @@ export const en: Messages<typeof vi> = {
     next: 'Next',
     finish: 'Finish',
     steps: {
-      keys: 'API key',
+      method: 'Connection',
       test: 'Test',
       models: 'Models',
       output: 'Folder',
@@ -378,7 +440,7 @@ export const en: Messages<typeof vi> = {
       connect: 'Connect',
     },
     titles: {
-      keys: 'Enter API keys',
+      method: 'Choose how to connect',
       test: 'Test the connection',
       models: 'Choose default models',
       output: 'Choose where images are saved',
@@ -386,13 +448,19 @@ export const en: Messages<typeof vi> = {
       connect: 'Connect Claude Code / Codex',
     },
     help: {
-      keys: 'Enter an OpenAI and/or Anthropic key. Keys are stored in the operating system’s secure store.',
+      method: 'Use the Claude Code / Codex accounts you are already logged in to (recommended), or enter API keys.',
+      testAccounts: 'The app checks that each CLI is installed and logged in. It never calls a model.',
       test: 'The app calls a free API (list models) to check each key.',
       models: 'Used when the agent does not name a model.',
       output: 'Images created by agents are saved here.',
       server: 'The server runs in the background and only listens on this computer (127.0.0.1).',
       connect: 'One-click connection with preview and backup.',
     },
+    methodAccounts: 'Use logged-in accounts (recommended)',
+    methodAccountsBody: 'Claude Code and/or Codex CLI on this computer. No API key; uses your plan quota.',
+    methodKeys: 'API Key (advanced)',
+    methodKeysBody: 'OpenAI or Anthropic API keys, billed to your API account. Needed for image generation.',
+    fixAccount: 'Log in to at least one CLI (or skip the wizard) to choose models.',
     noKeys: 'No keys yet. Go back to step 1 to enter one, or skip.',
     testing: 'Testing…',
     retest: 'Test again',
@@ -421,6 +489,7 @@ export const en: Messages<typeof vi> = {
     VALIDATION: 'Invalid values; nothing was saved.',
     PAID_CONFIRMATION_REQUIRED: 'Confirm the cost before granting paid tools.',
     CLIENT_EXISTS: 'A client with this name already exists.',
+    CONFIRMATION_REQUIRED: 'Confirmation is required.',
     NOT_FOUND: 'Not found.',
     PLAN_EXPIRED: 'The preview expired; start again.',
     NOT_INSTALLED: 'The client is not installed.',

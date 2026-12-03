@@ -1,14 +1,25 @@
 import { ModelBridgeError } from '../errors.js';
-import type { ArtifactFileStore, ArtifactRepo, Clock, IdGenerator, ProviderRepo, SettingsRepo } from '../ports.js';
+import type {
+  ArtifactFileStore,
+  ArtifactRepo,
+  Clock,
+  IdGenerator,
+  ProviderRepo,
+  SettingsRepo,
+  WorkspaceRepo,
+} from '../ports.js';
 import { assertToolAllowed } from '../services/permissions.js';
 import type { ModelRegistry } from '../services/registry.js';
 import type { RequestContext, RequestManager } from '../services/request-manager.js';
-import type { ModelRouter } from '../services/router.js';
-import type { ClientRecord, ModelRecord, NormalizedUsage, Settings, ToolName } from '../types.js';
+import { CLI_NOT_INSTALLED, type ModelRouter } from '../services/router.js';
+import { PROVIDER_KIND, type ClientRecord, type ModelRecord, type NormalizedUsage, type Settings, type ToolName } from '../types.js';
 import { REVIEW_SYSTEM_PROMPT, buildReviewPrompt, parseReview } from './review.js';
 import {
   TOOL_DEFINITIONS,
   formatValidationError,
+  WORKSPACE_ID_RE,
+  type AskAgentInput,
+  type DelegateTaskInput,
   type GenerateImageInput,
   type GenerateTextInput,
   type GetArtifactInput,
@@ -43,6 +54,8 @@ export interface ToolServiceDeps {
   files: ArtifactFileStore;
   ids: IdGenerator;
   clock: Clock;
+  /** Registered workspaces for delegate_task; without it the tool reports no workspaces. */
+  workspaces?: WorkspaceRepo;
 }
 
 const REVIEW_MAX_OUTPUT_TOKENS = 4096;
@@ -66,6 +79,11 @@ function timeoutFor(tool: ToolName, s: Settings): number {
       return s.timeoutsMs.image;
     case 'review_code':
       return s.timeoutsMs.review;
+    case 'ask_claude':
+    case 'ask_codex':
+      return s.timeoutsMs.ask;
+    case 'delegate_task':
+      return s.timeoutsMs.delegate;
     default:
       return LOCAL_TOOL_TIMEOUT_MS;
   }
@@ -123,11 +141,107 @@ export class ToolService {
         return this.reviewCode(input as ReviewCodeInput, rc, s);
       case 'get_artifact':
         return this.getArtifact(input as GetArtifactInput, ctx, s);
+      case 'ask_claude':
+        return this.askAgent('claude-cli', input as AskAgentInput, rc, s);
+      case 'ask_codex':
+        return this.askAgent('codex-cli', input as AskAgentInput, rc, s);
+      case 'list_workspaces':
+        return Promise.resolve(this.listWorkspaces());
+      case 'delegate_task':
+        return this.delegateTask(input as DelegateTaskInput, rc, s);
     }
   }
 
+  private async askAgent(providerId: 'claude-cli' | 'codex-cli', input: AskAgentInput, rc: RequestContext, s: Settings) {
+    if (input.prompt.length > s.maxPromptChars) {
+      throw new ModelBridgeError('INVALID_INPUT', `prompt is longer than the configured limit of ${s.maxPromptChars} characters.`);
+    }
+    const route = this.d.router.resolveText({
+      capability: 'text',
+      provider: providerId,
+      ...(input.model ? { model: input.model } : {}),
+    });
+    rc.setRoute(route.model.providerId, route.model.modelId);
+    rc.setAgent(null, 'ask');
+    const r = await rc.callProvider(route.model.providerId, (signal) =>
+      route.generator.generateText(
+        { model: route.model.modelId, prompt: input.prompt, ...(input.system ? { system: input.system } : {}) },
+        signal,
+      ),
+    );
+    rc.setUsage(r.usage);
+    rc.recordContent(input.prompt, r.text);
+    return {
+      structured: { provider: route.model.providerId, model: route.model.modelId, text: r.text, usage: usageOut(r.usage) },
+      content: [] as ToolContent[],
+    };
+  }
+
+  private listWorkspaces() {
+    const workspaces = (this.d.workspaces?.list() ?? []).map((w) => ({ id: w.id, name: w.name, allow_write: w.allowWrite }));
+    return { structured: { provider: null, model: null, workspaces }, content: [] as ToolContent[] };
+  }
+
+  private async delegateTask(input: DelegateTaskInput, rc: RequestContext, s: Settings) {
+    if (input.task.length > s.maxPromptChars) {
+      throw new ModelBridgeError('INVALID_INPUT', `task is longer than the configured limit of ${s.maxPromptChars} characters.`);
+    }
+    const mode = input.mode ?? 'read';
+    const agentMode = mode === 'write' ? 'delegate-write' : 'delegate-read';
+    // Same message for malformed and unknown ids: a path is never resolved.
+    const ws = WORKSPACE_ID_RE.test(input.workspace_id) ? this.d.workspaces?.get(input.workspace_id) : null;
+    rc.setAgent(ws ? ws.id : null, agentMode);
+    if (!ws) {
+      throw new ModelBridgeError(
+        'INVALID_INPUT',
+        `Workspace "${input.workspace_id}" is not registered. Call list_workspaces, or ask the user to register the folder in ModelBridge.`,
+      );
+    }
+    if (!this.d.workspaces!.rootExists(ws.id)) {
+      throw new ModelBridgeError('INVALID_INPUT', `The folder of workspace "${ws.name}" no longer exists. Ask the user to fix it in ModelBridge.`);
+    }
+    if (mode === 'write' && !ws.allowWrite) {
+      throw new ModelBridgeError(
+        'PERMISSION_DENIED',
+        `Workspace "${ws.name}" is read-only. The user must allow writes for it in the ModelBridge app (or \`modelbridge workspace allow-write ${ws.id}\`).`,
+      );
+    }
+    const providerId = input.agent === 'claude' ? 'claude-cli' : 'codex-cli';
+    const route = this.d.router.resolveAgent({ provider: providerId, ...(input.model ? { model: input.model } : {}) });
+    if (PROVIDER_KIND[route.model.providerId] !== 'cli-session') {
+      throw new ModelBridgeError('CAPABILITY_UNSUPPORTED', `Provider "${route.model.providerId}" cannot run delegated tasks.`);
+    }
+    rc.setRoute(route.model.providerId, route.model.modelId);
+    const r = await rc.callProvider(route.model.providerId, (signal) =>
+      route.runner.runTask({ mode: agentMode, cwd: ws.rootPath, task: input.task, model: route.model.modelId }, signal),
+    );
+    rc.setUsage(r.usage);
+    rc.recordContent(input.task, r.summary);
+    return {
+      structured: {
+        provider: route.model.providerId,
+        model: route.model.modelId,
+        mode,
+        summary: r.summary,
+        changed_files: mode === 'write' ? r.changedFiles : null,
+        usage: usageOut(r.usage),
+      },
+      content: [] as ToolContent[],
+    };
+  }
+
   private listModels(input: ListAvailableModelsInput): { structured: Record<string, unknown>; content: ToolContent[] } {
-    const keyed = new Set(this.d.providers.list().filter((p) => p.credentialRef && p.enabled).map((p) => p.id));
+    // "Credential" = API key for api-key providers, a usable CLI session for CLI providers (design D5).
+    const keyed = new Set(
+      this.d.providers
+        .list()
+        .filter((p) =>
+          p.enabled && PROVIDER_KIND[p.id] === 'cli-session'
+            ? p.authStatus !== 'logged_out' && p.lastTestResult !== CLI_NOT_INSTALLED
+            : Boolean(p.credentialRef),
+        )
+        .map((p) => p.id),
+    );
     const enabledProviders = new Set(this.d.providers.list().filter((p) => p.enabled).map((p) => p.id));
     const models = this.d.registry
       .list()

@@ -6,3 +6,4 @@ export * from './credentials.js';
 export * from './artifact-files.js';
 export * from './data-dir.js';
 export * from './desktop-repos.js';
+export * from './workspaces.js';

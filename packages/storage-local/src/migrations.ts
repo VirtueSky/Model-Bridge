@@ -144,6 +144,33 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // CLI account providers (change add-cli-account-providers, design D9).
+    // Additive only: older apps keep working with the API-key providers.
+    version: 3,
+    name: 'cli account providers and workspaces',
+    up(db) {
+      db.exec(`
+        ALTER TABLE providers ADD COLUMN executable_path TEXT;
+        ALTER TABLE providers ADD COLUMN cli_version TEXT;
+        ALTER TABLE providers ADD COLUMN auth_status TEXT;
+        ALTER TABLE providers ADD COLUMN auth_checked_at TEXT;
+        INSERT OR IGNORE INTO providers (id, enabled) VALUES ('claude-cli', 1), ('codex-cli', 1);
+
+        CREATE TABLE workspaces (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          root_path TEXT NOT NULL UNIQUE,
+          allow_write INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT
+        );
+
+        ALTER TABLE requests ADD COLUMN workspace_id TEXT;
+        ALTER TABLE requests ADD COLUMN agent_mode TEXT;
+      `);
+    },
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

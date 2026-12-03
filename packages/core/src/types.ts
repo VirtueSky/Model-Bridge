@@ -1,8 +1,25 @@
 export const CAPABILITIES = ['text', 'image-generation', 'vision', 'code-review'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
-export const PROVIDER_IDS = ['openai', 'anthropic'] as const;
+export const PROVIDER_IDS = ['openai', 'anthropic', 'claude-cli', 'codex-cli'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+/** How a provider authenticates (design D1): an API key, or the logged-in session of an official CLI. */
+export type ProviderKind = 'api-key' | 'cli-session';
+export const PROVIDER_KIND: Record<ProviderId, ProviderKind> = {
+  openai: 'api-key',
+  anthropic: 'api-key',
+  'claude-cli': 'cli-session',
+  'codex-cli': 'cli-session',
+};
+export const CLI_PROVIDER_IDS = PROVIDER_IDS.filter((p) => PROVIDER_KIND[p] === 'cli-session') as readonly CliProviderId[];
+export type CliProviderId = 'claude-cli' | 'codex-cli';
+export const isCliProvider = (id: ProviderId): id is CliProviderId => PROVIDER_KIND[id] === 'cli-session';
+
+/** Usage source shown on the dashboard: subscription (CLI session) or API billing. */
+export type UsageSource = 'subscription' | 'api';
+export const usageSourceOf = (id: string): UsageSource =>
+  (PROVIDER_KIND as Record<string, ProviderKind | undefined>)[id] === 'cli-session' ? 'subscription' : 'api';
 
 export const TOOL_NAMES = [
   'list_available_models',
@@ -11,17 +28,36 @@ export const TOOL_NAMES = [
   'generate_image',
   'review_code',
   'get_artifact',
+  'ask_claude',
+  'ask_codex',
+  'list_workspaces',
+  'delegate_task',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** Tools that never call a paid provider API; granted to new clients by default. */
-export const FREE_TOOLS: readonly ToolName[] = ['list_available_models', 'get_model_capabilities', 'get_artifact'];
-export const PAID_TOOLS: readonly ToolName[] = ['generate_text', 'generate_image', 'review_code'];
+export const FREE_TOOLS: readonly ToolName[] = [
+  'list_available_models',
+  'get_model_capabilities',
+  'get_artifact',
+  'list_workspaces',
+];
+/** Tools that spend API credit or subscription quota. */
+export const PAID_TOOLS: readonly ToolName[] = [
+  'generate_text',
+  'generate_image',
+  'review_code',
+  'ask_claude',
+  'ask_codex',
+  'delegate_task',
+];
 
 /** Capabilities each provider adapter can serve in this release. */
 export const PROVIDER_SUPPORTED_CAPABILITIES: Record<ProviderId, readonly Capability[]> = {
   openai: ['text', 'image-generation', 'code-review'],
   anthropic: ['text', 'code-review'],
+  'claude-cli': ['text', 'code-review'],
+  'codex-cli': ['text', 'code-review'],
 };
 
 export interface ImageConstraints {
@@ -68,6 +104,28 @@ export interface ProviderRecord {
   lastTestAt: string | null;
   lastTestResult: string | null;
   discoveredAt: string | null;
+  /** CLI providers only: user-chosen executable path (overrides PATH lookup). */
+  executablePath?: string | null;
+  /** CLI providers only: version reported by the last check. */
+  cliVersion?: string | null;
+  /** CLI providers only: login state from the last check (design D5). */
+  authStatus?: CliAuthStatus;
+  authCheckedAt?: string | null;
+}
+
+export type CliAuthStatus = 'logged_in' | 'logged_out' | 'unknown';
+
+/** Access mode of a delegated agent run. */
+export type AgentMode = 'ask' | 'delegate-read' | 'delegate-write';
+
+export interface WorkspaceRecord {
+  id: string;
+  name: string;
+  /** Absolute, real path of the workspace root. Never exposed over MCP. */
+  rootPath: string;
+  allowWrite: boolean;
+  createdAt: string;
+  updatedAt: string | null;
 }
 
 export interface ClientRecord {
@@ -125,6 +183,9 @@ export interface RequestRecord {
   errorCode: string | null;
   /** Only populated when content logging is opted in; always redacted. */
   content: { input: string; output: string | null } | null;
+  /** delegate_task only: registered workspace id and agent mode (metadata, not content). */
+  workspaceId?: string | null;
+  agentMode?: AgentMode | null;
 }
 
 export interface ArtifactRecord {
@@ -157,8 +218,10 @@ export interface Settings {
   outputDir: string | null;
   maxConcurrency: number;
   perProviderConcurrency: number;
+  /** Max concurrent processes per CLI provider (spec: CLI concurrency limit). */
+  cliConcurrency: number;
   queueSize: number;
-  timeoutsMs: { text: number; image: number; review: number };
+  timeoutsMs: { text: number; image: number; review: number; ask: number; delegate: number };
   rateLimitPerMinute: number;
   maxBodyBytes: number;
   inlineImageMaxBytes: number;
@@ -178,8 +241,9 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   outputDir: null,
   maxConcurrency: 2,
   perProviderConcurrency: 2,
+  cliConcurrency: 2,
   queueSize: 8,
-  timeoutsMs: { text: 120_000, image: 300_000, review: 180_000 },
+  timeoutsMs: { text: 120_000, image: 300_000, review: 180_000, ask: 300_000, delegate: 900_000 },
   rateLimitPerMinute: 30,
   maxBodyBytes: 2 * 1024 * 1024,
   inlineImageMaxBytes: 4 * 1024 * 1024,

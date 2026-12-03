@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000000"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"file_change","changes":[{"path":"/work/repo/src/pager.ts","kind":"update"},{"path":"/work/repo/test/pager.test.ts","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Fixed the off-by-one and added a test."}}
+{"type":"turn.completed","usage":{"input_tokens":15000,"cached_input_tokens":9000,"output_tokens":1500}}

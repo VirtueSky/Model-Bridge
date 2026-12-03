@@ -3,6 +3,7 @@ import {
   BarChart3,
   Boxes,
   Cable,
+  FolderGit2,
   History,
   Images,
   KeyRound,
@@ -28,6 +29,7 @@ import { SettingsPage } from '@/pages/Settings';
 import { ToolsPage } from '@/pages/Tools';
 import { UsagePage } from '@/pages/Usage';
 import { Wizard } from '@/pages/Wizard';
+import { WorkspacesPage } from '@/pages/Workspaces';
 import type { Prefs } from '@shared/ipc';
 
 export const ROUTES = [
@@ -35,6 +37,7 @@ export const ROUTES = [
   'connections',
   'providers',
   'models',
+  'workspaces',
   'clients',
   'tools',
   'usage',
@@ -49,6 +52,7 @@ const ICONS: Record<Route, ComponentType<{ className?: string }>> = {
   connections: Cable,
   providers: KeyRound,
   models: Boxes,
+  workspaces: FolderGit2,
   clients: Users,
   tools: Wrench,
   usage: BarChart3,
@@ -108,6 +112,7 @@ export function App() {
     connections: ConnectionsPage,
     providers: ProvidersPage,
     models: ModelsPage,
+    workspaces: WorkspacesPage,
     clients: ClientsPage,
     tools: ToolsPage,
     usage: UsagePage,

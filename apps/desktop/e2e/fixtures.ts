@@ -105,6 +105,10 @@ export async function launchApp(
       MODELBRIDGE_KEYRING_SERVICE: data.keyringService,
       MODELBRIDGE_E2E: '1',
       MODELBRIDGE_E2E_INTEGRATION_ENV: integrationSandbox(data),
+      // CLI account providers never see the developer's real claude/codex (tests opt in with cliProviderEnv).
+      MODELBRIDGE_E2E_CLI_ENV: JSON.stringify({ PATH: path.join(data.dir, 'no-cli') }),
+      MODELBRIDGE_CLAUDE_PATH: path.join(data.dir, 'no-cli', 'claude'),
+      MODELBRIDGE_CODEX_PATH: path.join(data.dir, 'no-cli', 'codex'),
       ...extraEnv,
     },
   });
@@ -226,5 +230,33 @@ export async function installFakeCli(
       CLAUDE_CONFIG_DIR: home,
       CODEX_HOME: path.join(home, '.codex'),
     },
+  };
+}
+
+/**
+ * Env for the app's CLI account providers (claude-cli, codex-cli) backed by the fake CLIs from
+ * installFakeCli. `authFile` holds "logged_in" / "logged_out" and can be rewritten mid-test.
+ */
+export function cliProviderEnv(
+  data: TestData,
+  cli: { pathDirs: string[]; log: string },
+  auth: 'logged_in' | 'logged_out' = 'logged_in',
+): { MODELBRIDGE_E2E_CLI_ENV: string; authFile: string } {
+  const authFile = path.join(data.dir, 'client-home', 'fake-auth.txt');
+  writeFileSync(authFile, auth);
+  return {
+    authFile,
+    MODELBRIDGE_E2E_CLI_ENV: JSON.stringify({
+      PATH: cli.pathDirs.join(path.delimiter),
+      HOME: path.join(data.dir, 'client-home'),
+      FAKE_CLI_LOG: cli.log,
+      FAKE_CLI_AUTH_FILE: authFile,
+      ...(process.platform === 'win32'
+        ? {
+            SystemRoot: process.env.SystemRoot ?? 'C:\\Windows',
+            NODE_OPTIONS: `--require "${FAKE_CLI.split(path.sep).join('/')}"`,
+          }
+        : {}),
+    }),
   };
 }

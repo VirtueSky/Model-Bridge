@@ -12,7 +12,7 @@ import { TBody, TD, TH, THead, TR, Table } from '@/components/ui/table';
 import { addDays, fmtDay, fmtInt, fmtUsd, localDay } from '@/lib/format';
 import { useIpcMutation, useIpcQuery, usePageVisible } from '@/lib/hooks';
 import { PROVIDER_NAMES } from '@/pages/Providers';
-import { PROVIDER_LINKS, type ProviderId } from '@shared/domain';
+import { PROVIDER_LINKS, isCliProvider, type ProviderId } from '@shared/domain';
 import type { UsageQuery, UsageSummaryView } from '@shared/ipc';
 
 type Preset = 'today' | '7d' | '30d' | 'month' | 'custom';
@@ -200,6 +200,46 @@ function DailyChart({ s }: { s: UsageSummaryView }) {
   );
 }
 
+/** Subscription (CLI accounts, never priced) vs API usage. */
+function SourceSplit({ s }: { s: UsageSummaryView }) {
+  const { t } = useTranslation();
+  const { subscription: sub, api } = s.bySource;
+  if (sub.requests === 0) return null;
+  const tokens = (x: UsageSummaryView['bySource']['api']) => fmtInt(x.inputTokens + x.outputTokens);
+  return (
+    <div className="grid gap-3 sm:grid-cols-2" data-testid="usage-by-source">
+      <Card data-testid="usage-source-subscription">
+        <CardContent className="pt-4">
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Badge variant="secondary">{t('usage.source.subscription')}</Badge> {t('usage.subscriptionHelp')}
+          </p>
+          <p className="mt-2 text-sm">
+            <span className="text-lg font-semibold tabular-nums" data-testid="source-subscription-requests">
+              {fmtInt(sub.requests)}
+            </span>{' '}
+            {t('usage.requests').toLowerCase()} ·{' '}
+            <span className="font-semibold tabular-nums" data-testid="source-subscription-tokens">
+              {tokens(sub)}
+            </span>{' '}
+            tokens
+          </p>
+        </CardContent>
+      </Card>
+      <Card data-testid="usage-source-api">
+        <CardContent className="pt-4">
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Badge variant="outline">{t('usage.source.api')}</Badge> {t('usage.apiHelp')}
+          </p>
+          <p className="mt-2 text-sm">
+            <span className="text-lg font-semibold tabular-nums">{fmtInt(api.requests)}</span>{' '}
+            {t('usage.requests').toLowerCase()} · <span className="font-semibold tabular-nums">{tokens(api)}</span> tokens
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function GroupTable({ s, groupBy }: { s: UsageSummaryView; groupBy: UsageQuery['groupBy'] }) {
   const { t } = useTranslation();
   if (groupBy === 'none') return null;
@@ -224,7 +264,10 @@ function GroupTable({ s, groupBy }: { s: UsageSummaryView; groupBy: UsageQuery['
           <TBody>
             {s.groups.map((g) => (
               <TR key={g.key}>
-                <TD className="font-medium">{g.label}</TD>
+                <TD className="font-medium">
+                  {g.label}{' '}
+                  {g.source === 'subscription' && <Badge variant="secondary">{t('usage.source.subscription')}</Badge>}
+                </TD>
                 <TD className="text-right tabular-nums">
                   <Tokens value={g.inputTokens} requests={g.requests} unknown={g.unknownUsage} />
                 </TD>
@@ -236,7 +279,13 @@ function GroupTable({ s, groupBy }: { s: UsageSummaryView; groupBy: UsageQuery['
                 <TD className="text-right tabular-nums">{fmtInt(g.unknownUsage)}</TD>
                 {s.hasPrices && (
                   <TD className="text-right tabular-nums">
-                    {g.costMicros === null ? '—' : fmtUsd(g.costMicros)}
+                    {g.source === 'subscription' ? (
+                      <span className="text-muted-foreground">{t('usage.source.subscription')}</span>
+                    ) : g.costMicros === null ? (
+                      '—'
+                    ) : (
+                      fmtUsd(g.costMicros)
+                    )}
                   </TD>
                 )}
               </TR>
@@ -261,7 +310,8 @@ function PricesCard({ s }: { s: UsageSummaryView }) {
     const m = new Map<string, { providerId: string; modelId: string }>();
     for (const x of s.options.models) m.set(`${x.providerId}/${x.modelId}`, x);
     for (const x of models.data?.models ?? []) m.set(`${x.providerId}/${x.modelId}`, x);
-    return [...m.values()];
+    // Subscription usage is never priced (spec: Optional estimated cost).
+    return [...m.values()].filter((x) => !isCliProvider(x.providerId));
   }, [s.options.models, models.data]);
   const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
   const usd = (micros: number | null) => (micros === null ? '—' : fmtUsd(micros));
@@ -528,6 +578,7 @@ export function UsagePage() {
         {(s) => (
           <div className="flex flex-col gap-4">
             <Totals s={s} />
+            <SourceSplit s={s} />
             {s.totals.unknownUsage > 0 && (
               <Alert variant="info" data-testid="unknown-usage">
                 {t('usage.unknownCount', { count: s.totals.unknownUsage })}

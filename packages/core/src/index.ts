@@ -10,5 +10,6 @@ export * from './services/registry.js';
 export * from './services/router.js';
 export * from './services/limits.js';
 export * from './services/request-manager.js';
+export * from './services/usage.js';
 export * from './tools/review.js';
 export * from './tools/service.js';

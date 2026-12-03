@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  ModelBridgeError,
   PAID_TOOLS,
   PROVIDER_IDS,
   TOOL_DEFINITIONS,
@@ -18,7 +19,7 @@ import {
 } from '@modelbridge/core';
 import { SETTINGS, SettingError, connectionGuide } from '@modelbridge/local-server';
 import { credentialRef } from '@modelbridge/storage-local';
-import { PROVIDER_LINKS } from '../../shared/domain.js';
+import { PROVIDER_LINKS, isCliProvider } from '../../shared/domain.js';
 import type { ClientView, EditableSettings, ModelView, ProviderView, RequestView } from '../../shared/ipc.js';
 import { UserFacingError, type Handlers } from '../ipc/router.js';
 import type { Services } from '../services.js';
@@ -187,8 +188,10 @@ export function createDataHandlers(s: Services): Handlers {
   };
 
   return {
-    'providers:list': () => ctx.repos.providers.list().map(providerView),
+    // CLI account providers have their own cards (cli:* channels); this list is the API-key section.
+    'providers:list': () => ctx.repos.providers.list().filter((p) => !isCliProvider(p.id)).map(providerView),
     'providers:setKey': async ({ providerId, key }) => {
+      if (isCliProvider(providerId)) throw new ModelBridgeError('INVALID_INPUT', `${providerId} uses a CLI login and has no API key.`);
       await ctx.credentials.set(providerId, key);
       return providerView(
         ctx.repos.providers.update(providerId, {
@@ -410,6 +413,8 @@ export function createDataHandlers(s: Services): Handlers {
           (PROVIDER_IDS as readonly string[]).includes(p.providerId),
         ),
     'usage:prices:set': (p) => {
+      if (isCliProvider(p.providerId))
+        throw new UserFacingError('INVALID_INPUT', 'Subscription usage (CLI accounts) has no price.');
       const toMicros = (usd: number) => Math.round(usd * 1_000_000);
       const record = {
         providerId: p.providerId,

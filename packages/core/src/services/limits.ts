@@ -1,11 +1,16 @@
 import { ModelBridgeError } from '../errors.js';
 import type { Clock } from '../ports.js';
+import { PROVIDER_KIND, type ProviderKind } from '../types.js';
 
 export interface LimitConfig {
   maxConcurrency: number;
   perProviderConcurrency: number;
+  /** Per-provider limit for CLI session providers; falls back to `perProviderConcurrency`. */
+  cliConcurrency?: number;
   queueSize: number;
 }
+
+const kindOf = (provider: string): ProviderKind | undefined => (PROVIDER_KIND as Record<string, ProviderKind | undefined>)[provider];
 
 interface Waiter {
   provider: string;
@@ -35,7 +40,9 @@ export class ConcurrencyLimiter {
 
   private canRun(provider: string): boolean {
     const c = this.config();
-    return this.running < c.maxConcurrency && (this.perProvider.get(provider) ?? 0) < c.perProviderConcurrency;
+    const perProvider =
+      kindOf(provider) === 'cli-session' ? (c.cliConcurrency ?? c.perProviderConcurrency) : c.perProviderConcurrency;
+    return this.running < c.maxConcurrency && (this.perProvider.get(provider) ?? 0) < perProvider;
   }
 
   private take(provider: string): () => void {
