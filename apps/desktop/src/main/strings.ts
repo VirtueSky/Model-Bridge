@@ -27,6 +27,16 @@ const vi = {
   stopServer: 'Dừng server',
   keepRunning: 'Để server tiếp tục chạy',
   cancel: 'Hủy',
+  checkUpdates: 'Kiểm tra cập nhật…',
+  updateReady: (v: string) => `Có bản cập nhật ${v}…`,
+  updateAvailableTitle: (v: string) => `ModelBridge ${v} đã có`,
+  updateAvailableBody: 'Mở Cài đặt để xem thay đổi và cập nhật.',
+  updateInstallTitle: 'Cài bản cập nhật',
+  updateInstallMessage: (v: string) => `Cài ModelBridge ${v}?`,
+  updateInstallDetail: 'App sẽ đóng, cập nhật trong nền rồi tự mở lại.',
+  updateInstallServerDetail:
+    'Server sẽ bị dừng (Claude Code/Codex tạm mất kết nối). App sẽ đóng, cập nhật trong nền rồi tự mở lại; server tự bật lại nếu bạn đã bật "Tự bật server".',
+  updateInstallConfirm: 'Cập nhật ngay',
 };
 
 const en: typeof vi = {
@@ -54,6 +64,16 @@ const en: typeof vi = {
   stopServer: 'Stop server',
   keepRunning: 'Keep it running',
   cancel: 'Cancel',
+  checkUpdates: 'Check for updates…',
+  updateReady: (v) => `Update ${v} available…`,
+  updateAvailableTitle: (v) => `ModelBridge ${v} is available`,
+  updateAvailableBody: 'Open Settings to see what changed and update.',
+  updateInstallTitle: 'Install update',
+  updateInstallMessage: (v) => `Install ModelBridge ${v}?`,
+  updateInstallDetail: 'The app will close, update in the background and reopen.',
+  updateInstallServerDetail:
+    'The server will be stopped (Claude Code/Codex lose the connection briefly). The app will close, update in the background and reopen; the server starts again if "Start server automatically" is on.',
+  updateInstallConfirm: 'Update now',
 };
 
 export type Strings = typeof vi;

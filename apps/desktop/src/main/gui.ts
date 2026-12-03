@@ -2,13 +2,15 @@
 // ownership-aware quit flow (specs desktop-shell, server-supervision).
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { Notification, app, dialog, nativeTheme, protocol, shell, type BrowserWindow } from 'electron';
+import path from 'node:path';
+import { Notification, app, dialog, nativeTheme, net, protocol, shell, type BrowserWindow } from 'electron';
 import { createLogger, type Logger } from '@modelbridge/local-server';
 import { dataPaths } from '@modelbridge/storage-local';
 import { serveArtifact } from './artifact-serve.js';
 import { createAppHandlers } from './handlers/app.js';
 import { createDataHandlers } from './handlers/data.js';
 import { createIntegrationHandlers, integrationEnvironment } from './handlers/integrations.js';
+import { createUpdateHandlers } from './handlers/updates.js';
 import { createUsageExportHandler } from './handlers/usage-export.js';
 import { broadcast, registerIpc } from './ipc/register.js';
 import { createIpcRouter } from './ipc/router.js';
@@ -21,6 +23,7 @@ import { createAccountHandlers } from './handlers/accounts.js';
 import { strings } from './strings.js';
 import { ServerSupervisor } from './supervisor.js';
 import { AppTray } from './tray.js';
+import { UpdateManager } from './update-manager.js';
 import { createMainWindow } from './window.js';
 
 type ExternalChoice = 'stop' | 'keep' | 'cancel';
@@ -82,6 +85,7 @@ export async function startGui(): Promise<void> {
   let tray: AppTray | null = null;
   let quitting = false;
   let quitInProgress: Promise<void> | null = null;
+  let updates: UpdateManager | null = null;
   const notices: string[] = [];
   const hooks: TestHooks | null = e2e
     ? {
@@ -160,16 +164,56 @@ export async function startGui(): Promise<void> {
       } else if (st.owner === 'app' || supervisor.hasChild) {
         await supervisor.stop();
       }
-      quitting = true;
-      supervisor.dispose();
-      ctx.close();
-      tray?.destroy();
-      logger.info('desktop app quit', { serverState: supervisor.status.state });
-      app.quit();
+      finishQuit();
     })().finally(() => {
       if (!quitting) quitInProgress = null;
     });
     return quitInProgress;
+  }
+
+  function finishQuit(): void {
+    quitting = true;
+    updates?.dispose();
+    supervisor.dispose();
+    ctx.close();
+    tray?.destroy();
+    logger.info('desktop app quit', { serverState: supervisor.status.state });
+    app.quit();
+  }
+
+  /**
+   * Windows update: confirm, stop the server (app-owned or external — the installer
+   * replaces the binary it runs from), start the NSIS installer silently, then quit.
+   *   /S           silent install into the existing folder
+   *   --updated    waits for / closes the running app, keeps shortcuts
+   *   --force-run  starts the new version when done
+   */
+  async function runInstaller(file: string, version: string): Promise<boolean> {
+    if (quitInProgress) return false;
+    const s = t();
+    const st = supervisor.status;
+    const serverUp = st.state !== 'stopped' || supervisor.hasChild;
+    const options = {
+      type: 'question' as const,
+      title: s.updateInstallTitle,
+      message: s.updateInstallMessage(version),
+      detail: serverUp ? s.updateInstallServerDetail : s.updateInstallDetail,
+      buttons: [s.updateInstallConfirm, s.cancel],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    };
+    const res =
+      win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+    if (res.response !== 0) return false;
+    quitInProgress = (async () => {
+      if (serverUp) await supervisor.stop();
+      logger.info('starting update installer', { version });
+      spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(finishQuit, 300);
+    })();
+    await quitInProgress;
+    return true;
   }
 
   function openWindow(show: boolean): BrowserWindow {
@@ -200,6 +244,29 @@ export async function startGui(): Promise<void> {
       headers: r.headers,
     });
   });
+
+  updates = new UpdateManager({
+    fetch: (url, init) => net.fetch(url, init),
+    current: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    supported: app.isPackaged && !e2e,
+    downloadDir: path.join(app.getPath('temp'), 'ModelBridge-update'),
+    prefs,
+    onState: (state) => {
+      broadcast('update:state', state);
+      tray?.setUpdate(state.status === 'available' || state.status === 'downloaded' ? state.latest : null);
+    },
+    notifyAvailable: (version) => notify(t().updateAvailableTitle(version), t().updateAvailableBody),
+    runInstaller,
+    openFile: async (file) => {
+      const error = await shell.openPath(file);
+      if (error) throw new Error(error);
+    },
+    openExternal: (url) => shell.openExternal(url),
+    log: (m) => logger.warn(m),
+  });
+  const updateManager = updates;
 
   const services: Services = {
     dataDir: dir,
@@ -269,6 +336,7 @@ export async function startGui(): Promise<void> {
       ...createDataHandlers(services),
       ...createAccountHandlers(services),
       ...createUsageExportHandler(services),
+      ...createUpdateHandlers(updateManager),
       ...createIntegrationHandlers(services, integrationEnvironment([...selfCliCommand(), 'bridge'], e2e)),
     },
     isTrustedSender: isTrustedUrl,
@@ -282,6 +350,11 @@ export async function startGui(): Promise<void> {
       start: () => void supervisor.start(),
       stop: () => void supervisor.stop(),
       quit: () => void quitApp(),
+      checkUpdates: () => {
+        showWindow();
+        broadcast('nav:goto', { route: 'settings' });
+        void updateManager.check(true);
+      },
     },
     t(),
   );
@@ -308,6 +381,7 @@ export async function startGui(): Promise<void> {
     (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
   win = openWindow(!startHidden);
 
+  updateManager.start();
   await supervisor.init();
   if (prefs.get().autoStartServer && supervisor.status.state === 'stopped') void supervisor.start();
 }

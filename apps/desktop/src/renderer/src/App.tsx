@@ -15,6 +15,7 @@ import {
 import { useEffect, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LoadingState, ServerStateBadge } from '@/components/common';
+import { UpdateBanner } from '@/components/updates';
 import { setLanguage } from '@/i18n';
 import { useIpcQuery, useServerStatus } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
@@ -158,6 +159,7 @@ export function App() {
         </div>
       </aside>
       <main className="flex-1 overflow-y-auto px-8 py-6" data-testid={`page-${route}`}>
+        {route !== 'settings' && <UpdateBanner />}
         <Page nav={nav} />
       </main>
     </div>

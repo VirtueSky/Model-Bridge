@@ -45,8 +45,32 @@ export const prefsView = z.object({
   autoStartServer: z.boolean(),
   wizardCompleted: z.boolean(),
   firstCloseNoticeShown: z.boolean(),
+  autoCheckUpdates: z.boolean(),
+  skippedUpdateVersion: z.string().max(100).nullable(),
 });
 export type Prefs = z.infer<typeof prefsView>;
+
+export const updateStateView = z.object({
+  current: z.string(),
+  /** Packaged build: automatic checks and installing are available. */
+  supported: z.boolean(),
+  status: z.enum(['idle', 'checking', 'upToDate', 'available', 'downloading', 'downloaded', 'error']),
+  latest: z.string().nullable(),
+  name: z.string().nullable(),
+  notes: z.string(),
+  publishedAt: isoOrNull,
+  pageUrl: z.string(),
+  installKind: z.enum(['installer', 'dmg', 'page']).nullable(),
+  size: z.number().int().nullable(),
+  /** The user chose "skip this version" for `latest` (automatic checks only). */
+  skipped: z.boolean(),
+  progress: z.object({ received: z.number(), total: z.number() }).nullable(),
+  error: z.string().nullable(),
+  /** Stable code for `error` (NO_RELEASE, RATE_LIMITED, HTTP, INVALID, DOWNLOAD, CHECKSUM, UNKNOWN). */
+  errorCode: z.string().nullable(),
+  checkedAt: isoOrNull,
+});
+export type UpdateStateView = z.infer<typeof updateStateView>;
 
 export const providerView = z.object({
   id: providerId,
@@ -330,6 +354,15 @@ export const ipcContract = {
   'server:start': { request: empty, response: serverStatusView },
   'server:stop': { request: empty, response: serverStatusView },
   'server:restart': { request: empty, response: serverStatusView },
+  'update:get': { request: empty, response: updateStateView },
+  'update:check': { request: empty, response: updateStateView },
+  'update:download': { request: empty, response: updateStateView },
+  /** Windows: runs the installer silently and quits; macOS: opens the DMG; otherwise opens the release page. */
+  'update:install': {
+    request: empty,
+    response: z.object({ action: z.enum(['installer', 'dmg', 'page', 'cancelled']) }),
+  },
+  'update:skip': { request: empty, response: updateStateView },
   'overview:get': {
     request: empty,
     response: z.object({
@@ -532,4 +565,5 @@ export interface IpcErrorShape {
 export type EventPayloads = {
   'server:status': ServerStatusView;
   'nav:goto': { route: string };
+  'update:state': UpdateStateView;
 };

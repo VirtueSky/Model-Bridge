@@ -79,13 +79,28 @@ Có thể xóa key bằng CLI trước khi gỡ: `modelbridge provider remove op
 ## CI
 
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — chạy trên PR và push vào `main` (`windows-latest`, `macos-15`): frozen install → lint → typecheck → test. **Không** build/đóng gói Electron.
-- [`.github/workflows/release.yml`](../.github/workflows/release.yml) — chỉ chạy khi push tag `v*`. Build trên `windows-latest`, `macos-15` (arm64) và `macos-15-intel` (x64): frozen install → lint → typecheck → test → build → e2e → đóng gói (version lấy từ tag, bỏ tiền tố `v`), rồi tự tạo GitHub Release cho tag đó và đính kèm `.exe`, `.dmg` cùng `SHA256SUMS.txt`. Tag có dấu `-` (vd. `v0.2.0-beta.1`) được đánh dấu pre-release.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) — chạy khi push tag `vX.Y.Z` hoặc `X.Y.Z`. Bước đầu kiểm tra tag **trùng** `version` trong `package.json` (gốc) và `apps/desktop/package.json`; lệch thì dừng. Build trên `windows-latest`, `macos-15` (arm64) và `macos-15-intel` (x64): frozen install → lint → typecheck → test → build → e2e → đóng gói, rồi tạo GitHub Release dạng nháp, đính kèm `.exe`, `.dmg`, một file `<tên file>.sha256` cho mỗi bộ cài và `SHA256SUMS.txt`, sau đó mới công bố. Tag có dấu `-` (vd. `v0.2.0-beta.1`) được đánh dấu pre-release và app sẽ không nhận bản đó. Bấm **Run workflow** trong Actions chỉ build thử (bộ cài nằm ở Artifacts, không tạo Release).
 
 Phát hành một bản mới:
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+# 1. Nâng version ở cả hai package.json (cùng một số), commit
+# 2. Gắn tag trùng version và push cả code lẫn tag
+git tag v0.2.0 && git push origin main v0.2.0
 ```
+
+## Cập nhật trong app
+
+App tự kiểm tra GitHub Releases (`GET /repos/VirtueSky/Model-Bridge/releases/latest`) khoảng 4 giây sau khi mở và mỗi 6 giờ, kể cả khi cửa sổ đang ẩn dưới khay. Có thể tắt trong **Cài đặt → Cập nhật**; nút **Kiểm tra cập nhật** và mục cùng tên trong menu khay luôn kiểm tra ngay. Chi tiết thiết kế: [electron-github-release-update.md](electron-github-release-update.md).
+
+- Code: [`updater.ts`](../apps/desktop/src/main/updater.ts) (gọi API, chọn file, tải và kiểm tra SHA-256), [`update-manager.ts`](../apps/desktop/src/main/update-manager.ts) (trạng thái, lịch kiểm tra), [`components/updates.tsx`](../apps/desktop/src/renderer/src/components/updates.tsx) (banner và thẻ Cài đặt).
+- App chỉ nhận file đúng tên mẫu (`ModelBridge-Setup-<ver>-win-x64.exe`, `ModelBridge-<ver>-mac-<arch>.dmg`) và URL bắt đầu bằng `https://github.com/VirtueSky/Model-Bridge/releases/download/`. **Đổi `artifactName` trong `electron-builder.config.cjs` thì phải đổi regex `ASSET_NAME` trong `updater.ts`.**
+- File chỉ được dùng khi SHA-256 khớp (lấy từ `digest` GitHub công bố, hoặc file `.sha256`). Không có checksum thì app từ chối cài.
+- **Windows:** tải bộ cài, hỏi xác nhận, dừng server (kể cả server chạy từ terminal, vì bộ cài thay chính binary đó), chạy `--updated /S --force-run` rồi thoát. Bộ cài im lặng tự mở lại app; câu hỏi thêm vào PATH được bỏ qua khi cài im lặng.
+- **macOS:** tải DMG, mở ra để người dùng thoát app rồi kéo vào Applications (tự thay app cần chữ ký Developer ID).
+- Bản dev (`pnpm --filter desktop dev`) chỉ kiểm tra tay, không tự kiểm tra và không cài.
+- Tính năng chỉ có từ bản đầu tiên chứa nó; người dùng bản cũ hơn phải cài tay một lần. Thay đổi cách chạy bộ cài có hiệu lực chậm một bản, vì code chạy bộ cài nằm trong app đang chạy.
+- API GitHub không đăng nhập giới hạn 60 lần/giờ cho mỗi IP; app báo "GitHub tạm giới hạn" khi chạm giới hạn.
 
 Thiết kế ban đầu ghi `macos-13`/`macos-14`; đã đổi vì GitHub ngừng cung cấp runner `macos-13`.
 

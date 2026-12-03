@@ -12,6 +12,8 @@ export const DEFAULT_PREFS: Prefs = {
   autoStartServer: true,
   wizardCompleted: false,
   firstCloseNoticeShown: false,
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
 };
 
 export class PrefsStore {

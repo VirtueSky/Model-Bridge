@@ -12,6 +12,11 @@ export const INVOKE_CHANNELS = [
   'server:start',
   'server:stop',
   'server:restart',
+  'update:get',
+  'update:check',
+  'update:download',
+  'update:install',
+  'update:skip',
   'overview:get',
   'providers:list',
   'providers:setKey',
@@ -66,7 +71,7 @@ export const INVOKE_CHANNELS = [
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 
 /** Main → renderer push events. */
-export const EVENT_CHANNELS = ['server:status', 'nav:goto'] as const;
+export const EVENT_CHANNELS = ['server:status', 'nav:goto', 'update:state'] as const;
 export type EventChannel = (typeof EVENT_CHANNELS)[number];
 
 /** Single Electron IPC channel names used underneath. */

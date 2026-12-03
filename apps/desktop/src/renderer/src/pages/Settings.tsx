@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Nav } from '@/App';
 import { CopyButton, PageHeader, QueryView, useConfirm, useErrorMessage } from '@/components/common';
+import { UpdatesCard } from '@/components/updates';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -242,6 +243,7 @@ export function SettingsPage({ nav }: { nav: Nav }) {
       <PageHeader title={t('settings.title')} />
       <div className="flex flex-col gap-4">
         <QueryView query={prefs}>{(p) => <PrefsCard prefs={p} />}</QueryView>
+        <UpdatesCard />
         <QueryView query={settings}>{(s) => <ServerSettingsCard settings={s} />}</QueryView>
         <QueryView query={info}>
           {(i) => (

@@ -16,12 +16,14 @@ export interface TrayActions {
   start(): void;
   stop(): void;
   quit(): void;
+  checkUpdates(): void;
 }
 
 /** Tray (Windows) / menu bar (macOS) icon reflecting the real server state. */
 export class AppTray {
   private readonly tray: Tray;
   private status: ServerStatusView | null = null;
+  private updateVersion: string | null = null;
 
   constructor(
     private readonly actions: TrayActions,
@@ -40,6 +42,13 @@ export class AppTray {
 
   setStrings(t: Strings): void {
     this.t = t;
+    if (this.status) this.update(this.status);
+  }
+
+  /** Version of an available update (shown in the menu), or null. */
+  setUpdate(version: string | null): void {
+    if (version === this.updateVersion) return;
+    this.updateVersion = version;
     if (this.status) this.update(this.status);
   }
 
@@ -67,6 +76,10 @@ export class AppTray {
           click: () => status.endpoint && clipboard.writeText(status.endpoint),
         },
         { type: 'separator' },
+        {
+          label: this.updateVersion ? this.t.updateReady(this.updateVersion) : this.t.checkUpdates,
+          click: () => this.actions.checkUpdates(),
+        },
         { label: this.t.quit, click: () => this.actions.quit() },
       ]),
     );
