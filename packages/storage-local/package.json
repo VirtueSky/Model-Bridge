@@ -1,0 +1,22 @@
+{
+  "name": "@modelbridge/storage-local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@modelbridge/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@modelbridge/core": "workspace:*",
+    "@napi-rs/keyring": "2.1.2",
+    "ulid": "3.0.2"
+  }
+}

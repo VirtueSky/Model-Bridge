@@ -1,0 +1,22 @@
+{
+  "name": "@modelbridge/providers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@modelbridge/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.16.0",
+    "@modelbridge/core": "workspace:*",
+    "openai": "7.69.0"
+  }
+}
