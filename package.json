@@ -1,7 +1,7 @@
 {
   "name": "modelbridge",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "ModelBridge — local MCP server bridging AI agents to other providers' models",
   "type": "module",
   "packageManager": "pnpm@12.25.1",
