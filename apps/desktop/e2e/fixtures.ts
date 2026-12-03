@@ -1,6 +1,7 @@
 // Shared helpers for Playwright Electron tests. Every test gets a throwaway
 // data directory (MODELBRIDGE_HOME), an isolated keychain service and a free
 // port, so the developer's real ModelBridge data is never touched.
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
@@ -161,15 +162,45 @@ export interface SeedReady {
 }
 
 /** Stores the mock OpenAI key, enables a text model as default and creates a client. */
+const requireHere = createRequire(import.meta.url);
+const ELECTRON_BIN = requireHere('electron') as unknown as string;
+const KEYRING_MODULE = requireHere.resolve('@napi-rs/keyring');
+
+/**
+ * Writes/deletes a keychain item through the Electron binary, not this node process.
+ * macOS keychain items are bound to the app that created them: if node creates the
+ * item, the Electron server reading it hits an access prompt and hangs (nobody can
+ * click it in CI), so every MCP call that needs the key times out.
+ */
+function keyringViaElectron(op: 'set' | 'delete', service: string, account: string, secret = ''): void {
+  const script = `const { Entry } = require(process.env.MB_KEYRING_MODULE);
+const e = new Entry(process.env.MB_KEYRING_SERVICE, process.env.MB_KEYRING_ACCOUNT);
+if (process.env.MB_KEYRING_OP === 'set') e.setPassword(process.env.MB_KEYRING_SECRET);
+else { try { e.deletePassword(); } catch {} }`;
+  execFileSync(ELECTRON_BIN, ['-e', script], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      MB_KEYRING_MODULE: KEYRING_MODULE,
+      MB_KEYRING_SERVICE: service,
+      MB_KEYRING_ACCOUNT: account,
+      MB_KEYRING_OP: op,
+      MB_KEYRING_SECRET: secret,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+    timeout: 30_000,
+  });
+}
+
 export async function seedReady(
   data: TestData,
   key: string,
   tools: string[] = ['list_available_models', 'generate_text'],
 ): Promise<SeedReady> {
   const { ClientService } = await import('@modelbridge/core');
-  const { KeyringCredentialStore, credentialRef } = await import('@modelbridge/storage-local');
+  const { credentialRef } = await import('@modelbridge/storage-local');
   const { ulidIds } = await import('@modelbridge/local-server');
-  await new KeyringCredentialStore(data.keyringService).set('openai', key);
+  keyringViaElectron('set', data.keyringService, credentialRef('openai'), key);
   const db = openDatabase(path.join(data.dir, 'modelbridge.db'));
   const repos = createRepos(db);
   repos.providers.update('openai', { credentialRef: credentialRef('openai'), maskedKey: 'sk-…cdef' });
@@ -194,14 +225,13 @@ export async function seedReady(
 }
 
 export async function clearKeyring(data: TestData): Promise<void> {
-  const { KeyringCredentialStore } = await import('@modelbridge/storage-local');
-  const store = new KeyringCredentialStore(data.keyringService);
-  for (const p of ['openai', 'anthropic'] as const) await store.delete(p).catch(() => undefined);
+  const { credentialRef } = await import('@modelbridge/storage-local');
+  for (const p of ['openai', 'anthropic'] as const) keyringViaElectron('delete', data.keyringService, credentialRef(p));
 }
 
 const FAKE_CLI = path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli.cjs');
 // Windows: a compiled launcher instead of a node.exe copy, so `--flag` arguments reach the fake script.
-const { installFakeCliExe, fakeCliExeEnv } = createRequire(import.meta.url)(
+const { installFakeCliExe, fakeCliExeEnv } = requireHere(
   path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli-exe.cjs'),
 ) as { installFakeCliExe: (binDir: string, name: string) => string; fakeCliExeEnv: () => Record<string, string> };
 
