@@ -31,7 +31,7 @@ const ok = async <T = unknown>(channel: string, payload?: unknown): Promise<T> =
 };
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'mb-acc-')));
+  dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'mb-acc-')));
   env = fakeCliBin(dir, ['claude']).env; // codex is not installed
   launched = [];
   const { ctx, desktop } = createContext(path.join(dir, 'data'), {

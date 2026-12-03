@@ -80,7 +80,8 @@ describe('runStreaming', () => {
     let pid = 0;
     const r = await runStreaming(node, [CHILD, 'sleep'], { timeoutMs: 300, onSpawn: (p) => (pid = p) });
     expect(r.end).toBe('timeout');
-    expect(r.code).toBeNull();
+    // POSIX reports the kill as a signal (code null); a force-killed Windows process exits with code 1.
+    if (process.platform !== 'win32') expect(r.code).toBeNull();
     expect(await waitDead(pid)).toBe(true);
   });
 

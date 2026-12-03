@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,13 +30,16 @@ import {
 
 const FIX = (f: string) => readFileSync(fileURLToPath(new URL(`./fixtures/cli/${f}`, import.meta.url)), 'utf8');
 const FAKE = fileURLToPath(new URL('../../client-integrations/test/fixtures/fake-cli.cjs', import.meta.url));
-const FAKE_FWD = FAKE.split(path.sep).join('/');
+const { installFakeCliExe, fakeCliExeEnv } = createRequire(import.meta.url)('../../client-integrations/test/fixtures/fake-cli-exe.cjs') as {
+  installFakeCliExe: (binDir: string, name: string) => string;
+  fakeCliExeEnv: () => Record<string, string>;
+};
 
 let dir: string;
 let bin: string;
 let log: string;
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'mb-clip-')));
+  dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'mb-clip-')));
   bin = path.join(dir, 'bin');
   mkdirSync(bin);
   log = path.join(dir, 'calls.jsonl');
@@ -44,11 +48,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Installs a fake `claude`/`codex` executable into `bin` (same trick as client-integrations tests). */
 function installFake(name: 'claude' | 'codex'): string {
-  if (process.platform === 'win32') {
-    const exe = path.join(bin, `${name}.exe`);
-    copyFileSync(process.execPath, exe);
-    return exe;
-  }
+  if (process.platform === 'win32') return installFakeCliExe(bin, name);
   const file = path.join(bin, name);
   writeFileSync(file, `#!/bin/sh\nFAKE_CLI_SCRIPT_MODE=1 FAKE_CLI_NAME=${name} exec "${process.execPath}" "${FAKE}" "$@"\n`);
   chmodSync(file, 0o755);
@@ -58,7 +58,7 @@ function installFake(name: 'claude' | 'codex'): string {
 function fakeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     PATH: bin,
-    ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', NODE_OPTIONS: `--require "${FAKE_FWD}"` } : {}),
+    ...(process.platform === 'win32' ? fakeCliExeEnv() : {}),
     FAKE_CLI_LOG: log,
     HOME: dir,
     ANTHROPIC_API_KEY: 'sk-ant-should-not-leak-000000',

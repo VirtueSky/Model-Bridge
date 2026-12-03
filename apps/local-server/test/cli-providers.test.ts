@@ -1,7 +1,8 @@
 // End-to-end over HTTP MCP with fake Claude Code / Codex CLIs and no API key
 // (change add-cli-account-providers, tasks 5.4 and 6.3).
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,11 @@ import { capturingLogger, connect, parseToolError } from './helpers.js';
 
 const FAKE = fileURLToPath(new URL('../../../packages/client-integrations/test/fixtures/fake-cli.cjs', import.meta.url));
 
+const { installFakeCliExe, fakeCliExeEnv } = createRequire(import.meta.url)('../../../packages/client-integrations/test/fixtures/fake-cli-exe.cjs') as {
+  installFakeCliExe: (binDir: string, name: string) => string;
+  fakeCliExeEnv: () => Record<string, string>;
+};
+
 let dir: string;
 let bin: string;
 let log: string;
@@ -20,14 +26,14 @@ let srv: RunningServer | null = null;
 let cliEnv: NodeJS.ProcessEnv;
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'mb-cliint-')));
+  dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'mb-cliint-')));
   bin = path.join(dir, 'bin');
   ws = path.join(dir, 'projects', 'game');
   mkdirSync(bin);
   mkdirSync(ws, { recursive: true });
   log = path.join(dir, 'calls.jsonl');
   for (const name of ['claude', 'codex'] as const) {
-    if (process.platform === 'win32') copyFileSync(process.execPath, path.join(bin, `${name}.exe`));
+    if (process.platform === 'win32') installFakeCliExe(bin, name);
     else {
       const f = path.join(bin, name);
       writeFileSync(f, `#!/bin/sh\nFAKE_CLI_SCRIPT_MODE=1 FAKE_CLI_NAME=${name} exec "${process.execPath}" "${FAKE}" "$@"\n`);
@@ -37,7 +43,7 @@ beforeEach(() => {
   cliEnv = {
     PATH: bin,
     ...(process.platform === 'win32'
-      ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows', NODE_OPTIONS: `--require "${FAKE.split(path.sep).join('/')}"` }
+      ? fakeCliExeEnv()
       : {}),
     FAKE_CLI_LOG: log,
     HOME: dir,

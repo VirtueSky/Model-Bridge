@@ -155,8 +155,9 @@ export function createIntegrationHandlers(s: Services, ie?: IntegrationEnvironme
       staleReason = 'token';
     if (staleReason) return { ...result, state: 'stale', staleReason };
     // "Connected" only after an authenticated request since the last apply — never just because we wrote the config.
+    // `>=`: a request in the same millisecond as the apply (ISO timestamps, ms resolution) still counts.
     const connected = Boolean(
-      client?.lastSeenAt && (!mapping?.appliedAt || client.lastSeenAt > mapping.appliedAt),
+      client?.lastSeenAt && (!mapping?.appliedAt || client.lastSeenAt >= mapping.appliedAt),
     );
     return { ...result, state: connected ? 'connected' : 'configured', staleReason: null };
   }

@@ -2,6 +2,7 @@
 // data directory (MODELBRIDGE_HOME), an isolated keychain service and a free
 // port, so the developer's real ModelBridge data is never touched.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -199,20 +200,24 @@ export async function clearKeyring(data: TestData): Promise<void> {
 }
 
 const FAKE_CLI = path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli.cjs');
+// Windows: a compiled launcher instead of a node.exe copy, so `--flag` arguments reach the fake script.
+const { installFakeCliExe, fakeCliExeEnv } = createRequire(import.meta.url)(
+  path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli-exe.cjs'),
+) as { installFakeCliExe: (binDir: string, name: string) => string; fakeCliExeEnv: () => Record<string, string> };
 
 /** Puts a fake `claude`/`codex` executable (records args, emulates `mcp add/remove`) into the integration sandbox. */
 export async function installFakeCli(
   data: TestData,
   names: Array<'claude' | 'codex'>,
 ): Promise<{ pathDirs: string[]; runEnv: Record<string, string>; log: string }> {
-  const { chmodSync, copyFileSync, mkdirSync: mk, writeFileSync: wf } = await import('node:fs');
+  const { chmodSync, mkdirSync: mk, writeFileSync: wf } = await import('node:fs');
   const home = path.join(data.dir, 'client-home');
   const bin = path.join(home, 'bin');
   mk(bin, { recursive: true });
   const log = path.join(home, 'cli-calls.log');
   wf(log, '');
   for (const name of names) {
-    if (process.platform === 'win32') copyFileSync(process.execPath, path.join(bin, `${name}.exe`));
+    if (process.platform === 'win32') installFakeCliExe(bin, name);
     else {
       wf(
         path.join(bin, name),
@@ -225,7 +230,9 @@ export async function installFakeCli(
     pathDirs: [bin],
     log,
     runEnv: {
-      NODE_OPTIONS: `--require "${FAKE_CLI.split(path.sep).join('/')}"`,
+      ...(process.platform === 'win32'
+        ? fakeCliExeEnv()
+        : { NODE_OPTIONS: `--require "${FAKE_CLI.split(path.sep).join('/')}"` }),
       FAKE_CLI_LOG: log,
       CLAUDE_CONFIG_DIR: home,
       CODEX_HOME: path.join(home, '.codex'),
@@ -252,10 +259,7 @@ export function cliProviderEnv(
       FAKE_CLI_LOG: cli.log,
       FAKE_CLI_AUTH_FILE: authFile,
       ...(process.platform === 'win32'
-        ? {
-            SystemRoot: process.env.SystemRoot ?? 'C:\\Windows',
-            NODE_OPTIONS: `--require "${FAKE_CLI.split(path.sep).join('/')}"`,
-          }
+        ? fakeCliExeEnv()
         : {}),
     }),
   };

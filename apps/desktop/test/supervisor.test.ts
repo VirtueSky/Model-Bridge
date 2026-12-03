@@ -131,7 +131,9 @@ describe('ServerSupervisor', () => {
     expect(status.state).toBe('running');
     for (let crash = 1; crash <= 3; crash++) {
       const pid = status.pid!;
-      process.kill(pid); // simulate a crash of the app-owned server
+      // SIGKILL simulates a crash. Plain SIGTERM on POSIX makes the server shut down
+      // gracefully with exit 0, which the supervisor rightly treats as a clean stop.
+      process.kill(pid, 'SIGKILL');
       if (crash < 3) {
         await waitFor(() => s.status.state === 'running' && s.status.pid !== pid);
         status = s.status;
