@@ -1,5 +1,5 @@
-# CI on native runners (spec desktop-packaging: CI builds on native runners).
-# Order: frozen install → lint → typecheck → test → build → package → upload.
+# CI checks on PRs and main: frozen install → lint → typecheck → test.
+# Electron build/package only runs in release.yml when a version tag is pushed.
 name: CI
 
 on:
@@ -16,30 +16,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  check:
+    name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            package: --win --x64
-            artifact: apps/desktop/release/*.exe
-          - name: macOS arm64
-            os: macos-15
-            package: --mac --arm64
-            artifact: apps/desktop/release/*.dmg
-          - name: macOS x64
-            os: macos-15-intel
-            package: --mac --x64
-            artifact: apps/desktop/release/*.dmg
+        os: [windows-latest, macos-15]
     env:
       # Never touch a developer keychain entry name; tests also isolate per run.
       MODELBRIDGE_KEYRING_SERVICE: ModelBridge-ci
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false' # unsigned builds (see docs/BUILD_RELEASE.md)
     steps:
       - uses: actions/checkout@v4
 
@@ -61,30 +48,3 @@ jobs:
 
       - name: Unit and integration tests
         run: pnpm test
-
-      - name: Build desktop app
-        run: pnpm --filter desktop build
-
-      - name: End-to-end tests (Playwright Electron)
-        run: pnpm --filter desktop test:e2e
-        env:
-          MB_E2E_SKIP_BUILD: '1'
-
-      - name: Package installer
-        working-directory: apps/desktop
-        run: pnpm exec electron-builder --config electron-builder.config.cjs ${{ matrix.package }} --publish never
-
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: ModelBridge-${{ matrix.os }}
-          path: ${{ matrix.artifact }}
-          if-no-files-found: error
-
-      - name: Upload Playwright traces on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-traces-${{ matrix.os }}
-          path: apps/desktop/test-results
-          if-no-files-found: ignore

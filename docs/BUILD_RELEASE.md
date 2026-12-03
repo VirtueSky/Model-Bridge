@@ -78,7 +78,16 @@ Có thể xóa key bằng CLI trước khi gỡ: `modelbridge provider remove op
 
 ## CI
 
-Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) chạy trên `windows-latest`, `macos-15` (arm64) và `macos-15-intel` (x64): frozen install → lint → typecheck → test → build → e2e → đóng gói, rồi upload installer làm artifact. Thiết kế ban đầu ghi `macos-13`/`macos-14`; đã đổi vì GitHub ngừng cung cấp runner `macos-13`.
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — chạy trên PR và push vào `main` (`windows-latest`, `macos-15`): frozen install → lint → typecheck → test. **Không** build/đóng gói Electron.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) — chỉ chạy khi push tag `v*`. Build trên `windows-latest`, `macos-15` (arm64) và `macos-15-intel` (x64): frozen install → lint → typecheck → test → build → e2e → đóng gói (version lấy từ tag, bỏ tiền tố `v`), rồi tự tạo GitHub Release cho tag đó và đính kèm `.exe`, `.dmg` cùng `SHA256SUMS.txt`. Tag có dấu `-` (vd. `v0.2.0-beta.1`) được đánh dấu pre-release.
+
+Phát hành một bản mới:
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+Thiết kế ban đầu ghi `macos-13`/`macos-14`; đã đổi vì GitHub ngừng cung cấp runner `macos-13`.
 
 ## Kiểm thử trước khi phát hành
 
