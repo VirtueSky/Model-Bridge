@@ -5,11 +5,20 @@
     "composite": false,
     "declaration": false,
     "declarationMap": false,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ],
     "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "customConditions": []
+    "moduleResolution": "Bundler"
   },
-  "include": ["e2e", "playwright.config.ts", "src/preload/api.d.ts"]
+  "include": [
+    "e2e",
+    "playwright.config.ts",
+    "src/preload/api.d.ts"
+  ]
 }
