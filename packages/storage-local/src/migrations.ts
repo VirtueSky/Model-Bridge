@@ -117,6 +117,33 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Desktop app (change add-desktop-app). Additive only: a new table and
+    // nullable columns, so the headless CLI keeps working on a v2 database.
+    // `clients.token_rotated_at` already exists since v1.
+    version: 2,
+    name: 'desktop: model prices and client integrations',
+    up(db) {
+      db.exec(`
+        CREATE TABLE model_prices (
+          provider_id TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          -- integer micro-USD (1 USD = 1_000_000) per 1M tokens / per image
+          input_per_mtok INTEGER NOT NULL,
+          output_per_mtok INTEGER NOT NULL,
+          cached_input_per_mtok INTEGER,
+          per_image INTEGER,
+          currency TEXT NOT NULL DEFAULT 'USD',
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (provider_id, model_id)
+        );
+
+        ALTER TABLE clients ADD COLUMN integration TEXT;
+        ALTER TABLE clients ADD COLUMN integration_applied_at TEXT;
+        CREATE UNIQUE INDEX clients_integration ON clients(integration) WHERE integration IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

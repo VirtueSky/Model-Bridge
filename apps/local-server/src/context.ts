@@ -74,6 +74,24 @@ export class CachedCredentialStore implements CredentialStore {
   }
 }
 
+/**
+ * Test-only provider endpoint override for end-to-end tests of real processes
+ * (e.g. the desktop app). Honoured only for loopback `http://127.0.0.1|localhost`
+ * URLs so it can never send an API key to another host. The packaged desktop
+ * app strips these variables.
+ */
+export function testProviderBaseUrl(id: ProviderId, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env[`MODELBRIDGE_TEST_${id.toUpperCase()}_BASE_URL`]?.trim();
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost')) return url.toString();
+  } catch {
+    /* ignored */
+  }
+  return undefined;
+}
+
 export interface AppContextOptions {
   dataDir?: string;
   credentials?: CredentialStore;
@@ -109,9 +127,13 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     opts.credentials ?? new KeyringCredentialStore(process.env.MODELBRIDGE_KEYRING_SERVICE || undefined),
   );
   const keyFor = (id: ProviderId) => () => credentials.get(id);
+  const extra = (id: ProviderId) => {
+    const baseURL = testProviderBaseUrl(id);
+    return { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(baseURL ? { baseURL } : {}) };
+  };
   const adapters: ProviderAdapterRegistry = opts.adapters ?? {
-    openai: createOpenAIAdapter({ getApiKey: keyFor('openai'), ...(opts.fetch ? { fetch: opts.fetch } : {}) }),
-    anthropic: createAnthropicAdapter({ getApiKey: keyFor('anthropic'), ...(opts.fetch ? { fetch: opts.fetch } : {}) }),
+    openai: createOpenAIAdapter({ getApiKey: keyFor('openai'), ...extra('openai') }),
+    anthropic: createAnthropicAdapter({ getApiKey: keyFor('anthropic'), ...extra('anthropic') }),
   };
   const files = new FsArtifactFileStore();
   const clients = new ClientService(repos.clients, ulidIds, clock);

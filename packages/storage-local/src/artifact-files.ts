@@ -156,6 +156,11 @@ export class FsArtifactFileStore implements ArtifactFileStore {
     return real;
   }
 
+  /** Canonical path of an existing artifact, refusing anything outside `outputDir`. */
+  realPath(outputDir: string, relativePath: string): Promise<string> {
+    return this.resolveExisting(outputDir, relativePath);
+  }
+
   async read(outputDir: string, relativePath: string): Promise<Uint8Array> {
     const real = await this.resolveExisting(outputDir, relativePath);
     try {

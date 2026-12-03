@@ -291,7 +291,7 @@ export class SqliteClientRepo implements ClientRepo {
 
 // ---------------- requests & usage ----------------
 
-const toRequest = (r: Row): RequestRecord => {
+export const toRequest = (r: Row): RequestRecord => {
   const hasUsage = r.usage_source !== null && r.usage_source !== undefined;
   return {
     id: str(r.id),

@@ -1,0 +1,5 @@
+#!/bin/sh
+# modelbridge CLI shim: runs the bundled ModelBridge binary in CLI mode (ADR 0005).
+# Works when symlinked (e.g. ~/.local/bin/modelbridge).
+SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
+exec "$(dirname "$SELF")/../../MacOS/ModelBridge" --cli "$@"

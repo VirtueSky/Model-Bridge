@@ -1,4 +1,4 @@
-# Bảo mật — ModelBridge Local MCP Server
+# Bảo mật — ModelBridge
 
 ## Mô hình mối đe dọa
 
@@ -34,11 +34,28 @@
 | Rate limit theo client, concurrency, hàng đợi có giới hạn, timeout | [`limits.ts`](../packages/core/src/services/limits.ts) | `request-manager.test.ts` |
 | Không tự retry generation tính phí (5xx, timeout); SDK provider chạy với `maxRetries: 0` | `request-manager.ts`, adapters | `request-manager.test.ts`: *does not retry provider errors after the request was sent* |
 | Spawn process không qua shell (`start` dùng `process.execPath` với args tường minh) | `cli.ts` | `cli.test.ts`: *11.2* |
-| Không hỗ trợ base URL tùy chỉnh cho provider (chống SSRF) | adapters (`baseURL` chỉ dùng trong test) | (review code) |
+| Không hỗ trợ base URL tùy chỉnh cho provider (chống SSRF). Riêng test end-to-end có biến `MODELBRIDGE_TEST_<PROVIDER>_BASE_URL`, chỉ nhận URL `http://127.0.0.1`/`localhost` (không thể gửi key ra host khác); bản desktop đóng gói xóa các biến này | [`context.ts`](../apps/local-server/src/context.ts) `testProviderBaseUrl`, [`gui.ts`](../apps/desktop/src/main/gui.ts) | `apps/local-server/test/test-provider-url.test.ts` |
+
+## Ứng dụng desktop (change `add-desktop-app`)
+
+| Biện pháp | Cài đặt | Test |
+|---|---|---|
+| Cửa sổ dùng `sandbox`, `contextIsolation`, `nodeIntegration: false`, không `webview`; mọi permission request bị từ chối | [`window.ts`](../apps/desktop/src/main/window.ts), [`security.ts`](../apps/desktop/src/main/security.ts) `hardenSession` | `apps/desktop/e2e/security.spec.ts`: *window uses sandbox…* |
+| Renderer chỉ tải từ `app://bundle` (custom protocol, chống path traversal) với CSP chặt (`default-src 'none'; script-src 'self'`, không inline script, không eval) | `security.ts` `registerAppProtocol`, `PROD_CSP` | `security.spec.ts`: *CSP header…*, *app:// refuses path traversal* |
+| Chặn điều hướng và `window.open`; liên kết ngoài chỉ mở bằng trình duyệt mặc định khi là `https:` | `security.ts` `hardenWebContents`, [`security-url.ts`](../apps/desktop/src/main/security-url.ts) | `security.spec.ts`: *navigation… is blocked*, *window.open is denied* |
+| IPC allowlist cố định: preload chỉ expose `invoke`/`on` cho kênh trong danh sách; main kiểm tra frame gửi thuộc `app://bundle`, parse request bằng Zod và lọc response bằng Zod (trường ngoài schema bị bỏ, nên key đầy đủ không thể lọt sang renderer) | [`channels.ts`](../apps/desktop/src/shared/channels.ts), [`ipc.ts`](../apps/desktop/src/shared/ipc.ts), [`router.ts`](../apps/desktop/src/main/ipc/router.ts), [`preload`](../apps/desktop/src/preload/index.ts) | `apps/desktop/test/ipc-router.test.ts`; `security.spec.ts`: *IPC works… rejects unknown channels* |
+| Renderer không bao giờ nhận API key đầy đủ; token chỉ trả một lần khi tạo client thủ công (hoặc rotate client thủ công) | [`handlers/data.ts`](../apps/desktop/src/main/handlers/data.ts) | `apps/desktop/test/handlers.test.ts`: *never returns the full API key*; `e2e/ui.spec.ts` |
+| Ảnh artifact chỉ phục vụ qua `mb-artifact://artifact/<id>`: tra metadata, đọc qua artifact store (realpath containment), lỗi không chứa đường dẫn; renderer không có `file://` | [`artifact-serve.ts`](../apps/desktop/src/main/artifact-serve.ts) | `handlers.test.ts`: *serves an existing artifact and refuses unknown ids or files outside…* |
+| Electron fuses: `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` tắt; `OnlyLoadAppFromAsar` và `EmbeddedAsarIntegrityValidation` bật. CLI/bridge chạy bằng `ModelBridge --cli` nên không cần `ELECTRON_RUN_AS_NODE` | [`electron-builder.config.cjs`](../apps/desktop/electron-builder.config.cjs), [ADR 0005](ADR/0005-electron-runtime.md) | Spike ADR 0005 (fuse `RunAsNode` tắt có hiệu lực); kiểm tra thủ công bản `win-unpacked` ([BUILD_RELEASE.md](BUILD_RELEASE.md)) |
+| Sửa cấu hình client chỉ sau khi người dùng xem preview (token che) và xác nhận; backup trước khi ghi (giữ 10 bản); ghi atomic; parse trước và sau, chỉ mục `modelbridge` được thay đổi; file hỏng thì không ghi | [`packages/client-integrations`](../packages/client-integrations/src/adapters.ts) | `packages/client-integrations/test/adapters.test.ts`, `util.test.ts`; `e2e/ui.spec.ts`: *one-click Codex connection…* |
+| Lệnh của client (`claude`, `codex`) chạy bằng `execFile` với args mảng, không qua shell, có timeout; chỉ chạy file `.exe` thật (không spawn `.cmd`); output được che token trước khi log hay hiển thị | [`util.ts`](../packages/client-integrations/src/util.ts) `runCommand`, `findExecutable`, `sanitize` | `util.test.ts`: *passes arguments literally (no shell)…*, *sanitize*; `adapters.test.ts` (fake CLI ghi lại args) |
+| Cấp tool tính phí (thủ công hoặc khi kết nối một chạm) phải xác nhận chi phí ở cả UI và main | `handlers/data.ts` `requirePaidConfirmation` | `handlers.test.ts`: *requires cost confirmation…*; `e2e/ui.spec.ts`: *granting a paid tool asks for cost confirmation* |
 
 ## Rủi ro đã biết và chấp nhận
 
-- **Token nằm plaintext trong cấu hình client** (Claude Code `~/.claude.json`, Codex `config.toml`). Đây là cơ chế mà client hỗ trợ. Token chỉ dùng được trên loopback, có thể rotate và revoke, và **không phải** provider key.
+- **Token nằm plaintext trong cấu hình client** (Claude Code `~/.claude.json`, Codex `config.toml`, Claude Desktop `claude_desktop_config.json`), kể cả khi ghi bằng kết nối một chạm. Đây là cơ chế mà client hỗ trợ. Token chỉ dùng được trên loopback, có thể rotate và revoke, và **không phải** provider key.
+- **Backup cấu hình client** (`<thư mục dữ liệu>/integration-backups/`) là bản sao nguyên văn file của client, nên có thể chứa token ModelBridge cũ và secret của MCP server khác mà bạn tự cấu hình. Thư mục nằm trong vùng dữ liệu riêng của user; xóa thủ công nếu không cần.
+- **Bản cài chưa ký số**: xem mục "Bản chưa ký" trong [BUILD_RELEASE.md](BUILD_RELEASE.md).
 - **Hủy request với client đời 2025** là best-effort: nếu hai instance dùng chung một token và trùng JSON-RPC id thì có thể hủy nhầm. Khuyến nghị mỗi agent dùng một client.
 - **macOS keychain** có thể hỏi lại quyền khi binary Node thay đổi.
 - **Quyền file `control.json` trên Windows**: không có chmod; dựa vào ACL mặc định của `%APPDATA%` (riêng từng user).

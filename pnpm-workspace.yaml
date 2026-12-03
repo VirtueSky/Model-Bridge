@@ -3,3 +3,8 @@ packages:
   - apps/*
 minimumReleaseAgeExclude:
   - openai@7.69.0
+allowBuilds:
+  # Electron 45 has no install script; apps/desktop "postinstall" fetches the binary instead.
+  electron: false
+  # Squirrel installer helper pulled in by electron-builder; we only build NSIS/DMG.
+  electron-winstaller: false

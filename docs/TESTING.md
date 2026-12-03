@@ -1,4 +1,4 @@
-# Testing — ModelBridge Local MCP Server
+# Testing — ModelBridge
 
 ## Cách chạy
 
@@ -36,6 +36,10 @@ pnpm test                 # unit + integration; tự build apps/local-server tr�
 | Integration (server) | `apps/local-server/test/server.test.ts` | HTTP thật trên loopback với MCP SDK client thật ở **cả era 2025 và 2026**: Host/Origin, 413, 401, quyền, 405, hủy request (cả hai đường), graceful shutdown, lock, log, kênh điều khiển |
 | Integration (process) | `apps/local-server/test/bridge.test.ts`, `cli.test.ts` | spawn `dist/bin.js` thật: stdio bridge với `StdioClientTransport`, `start/status/stop`, các lệnh CLI, thu hồi quyền khi server đang chạy |
 | Live | `packages/providers/test/live.test.ts` | skip mặc định (xem trên) |
+| Unit (client integrations) | `packages/client-integrations/test/*.test.ts` | backup (giữ 10 bản), ghi atomic, `execFile` không shell và có timeout, che token; adapter Claude Code/Codex chạy với **CLI giả** (bản copy của node ghi lại argv), sửa khối TOML của Codex với fixture có 3 MCP server, comment và file hỏng; merge JSON Claude Desktop |
+| Unit + integration (desktop main) | `apps/desktop/test/*.test.ts` | IPC contract và router, ServerSupervisor với **process server thật** (attach, crash loop, port bận, kill khi quá deadline), handler IPC trên DB thật, tổng hợp usage và chi phí micro-USD, chế độ `--cli` của Electron thật |
+| End-to-end (Electron) | `apps/desktop/e2e/*.spec.ts` (`pnpm --filter desktop test:e2e`) | Playwright điều khiển app Electron thật với provider OpenAI giả trên loopback: bảo mật cửa sổ, tray/close-to-tray, single instance, Quit theo ownership, reload renderer, điều hướng bàn phím, wizard, usage live và CSV, settings, kết nối một chạm. Thư mục dữ liệu, keychain service và home của client đều là bản sandbox |
+| Migration v2 | `apps/local-server/test/db-v2-compat.test.ts` | DB v1 có dữ liệu → v2 không mất gì; CLI chạy trên DB v2; code chỉ biết v1 vẫn đọc/ghi DB v2 |
 
 ## Kết quả thực tế
 
@@ -52,11 +56,28 @@ Ngày chạy: 2026-12-03, Windows 11 Pro x64, Node v22.22.1, pnpm 12.25.1.
 | Thử tay `serve` → `curl /health` → `status` → `stop` | Pass |
 | Quickstart README trên thư mục `MODELBRIDGE_HOME` mới (key giả, không gọi mạng) | Pass, xem mục dưới |
 
+### Ứng dụng desktop (change `add-desktop-app`)
+
+Ngày chạy: 2026-12-03, Windows 11 Pro x64, Node v22.22.1, Electron 45.5.0.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `pnpm lint`, `pnpm -r typecheck` | Pass |
+| `pnpm test` (toàn repo, gồm desktop) | **32 file pass, 1 skip; 235 test pass, 4 skip** (skip là live test) |
+| `pnpm --filter desktop test:e2e` | **21/21 pass** |
+| `electron-builder --win` → `ModelBridge-Setup-0.1.0-win-x64.exe` | Build được (≈123 MB). Keyring `.node` nằm trong `app.asar.unpacked`; fuses và asar integrity được áp dụng |
+| Bản `win-unpacked` chạy với `PATH` **không có Node.js** (`C:WindowsSystem32;C:Windows`) | Pass: `--cli status`; `provider set-key --stdin` (keychain); `start` qua shim `modelbridge.cmd`; `status --json`; `client add`; `--cli bridge` initialize + `tools/list` (stdout chỉ JSON-RPC, stderr sạch); `stop`. App GUI mở cửa sổ, tự spawn server và báo `running` |
+
 ### Chưa kiểm thử / giới hạn
 
 | Hạng mục | Trạng thái |
 |---|---|
-| macOS (ARM64/x64) | **Not tested**: không có thiết bị hoặc runner |
+| macOS (ARM64/x64) | **Not tested**: không có thiết bị. Workflow CI có job macOS nhưng **chưa chạy** (chưa push/PR) |
+| Cài installer NSIS trên máy Windows **sạch** (không Node.js) và gỡ cài đặt | **Not tested**: chưa có máy sạch; mới kiểm tra bản `win-unpacked` với PATH không có Node.js (xem trên). Hỏi PATH, gỡ PATH và `--cli stop` khi uninstall chưa được chạy thật |
+| Kết nối một chạm với Claude Code / Codex **thật** (task 7.6) | **Not tested**: sẽ sửa cấu hình MCP thật của người dùng nên cần người dùng cho phép. Đã test bằng CLI giả và home sandbox |
+| Claude Desktop (thử nghiệm) | **Not tested** với app thật. Chưa xác minh bản MSIX có spawn được `ModelBridge.exe` hay không |
+| Smoke test end-to-end trên Windows 11 sạch với `generate_image` thật (task 9.1) | **Not tested**: cần máy sạch và API key có phí |
+| Lời nhắc tương tác (nhập key ẩn, xác nhận y/N) của lệnh `modelbridge` **đi kèm app** | Không hỗ trợ trong console vì stdin của Electron main hạn chế; dùng `--stdin`/`--yes` hoặc giao diện app |
 | Live API OpenAI/Anthropic | **Not tested**: chưa có API key được phép dùng, và có phát sinh phí |
 | Claude Code / Codex kết nối thật tới ModelBridge (task 13.3) | **Not tested**: cần người dùng cho phép và có API key |
 | SIGTERM graceful trên Windows | Không áp dụng: Windows không có SIGTERM graceful (`process.kill` là kill cứng). Graceful shutdown được test qua `close()` và `POST /_control/shutdown`, cũng là cơ chế mà `modelbridge stop` dùng |

@@ -6,3 +6,8 @@ coverage/
 .env
 .env.*
 .modelbridge-dev/
+apps/desktop/spike/out/
+apps/desktop/out/
+apps/desktop/release/
+apps/desktop/test-results/
+apps/desktop/playwright-report/

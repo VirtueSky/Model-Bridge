@@ -3,3 +3,7 @@ dist
 pnpm-lock.yaml
 openspec
 docs/ModelBridge_Local_System_Design.md
+apps/desktop/out
+apps/desktop/release
+apps/desktop/test-results
+apps/desktop/spike/out

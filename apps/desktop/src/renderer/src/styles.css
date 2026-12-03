@@ -1,0 +1,106 @@
+@import 'tailwindcss';
+
+/* shadcn/ui-style design tokens (light + dark), driven by the .dark class on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: oklch(0.985 0.002 260);
+  --foreground: oklch(0.2 0.02 260);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.02 260);
+  --muted: oklch(0.955 0.005 260);
+  --muted-foreground: oklch(0.48 0.02 260);
+  --border: oklch(0.91 0.006 260);
+  --input: oklch(0.88 0.008 260);
+  --primary: oklch(0.5 0.17 262);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.95 0.008 260);
+  --secondary-foreground: oklch(0.25 0.02 260);
+  --accent: oklch(0.94 0.02 262);
+  --accent-foreground: oklch(0.25 0.05 262);
+  --destructive: oklch(0.56 0.2 25);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.55 0.13 150);
+  --warning: oklch(0.7 0.14 75);
+  --ring: oklch(0.55 0.17 262);
+  --chart-input: #257de0; /* dataviz slot 1, validated */
+  --chart-output: #f47230; /* slot 2; <3:1 on white → legend + table view */
+  --radius: 0.6rem;
+}
+
+.dark {
+  --background: oklch(0.16 0.01 260);
+  --foreground: oklch(0.94 0.005 260);
+  --card: oklch(0.2 0.012 260);
+  --card-foreground: oklch(0.94 0.005 260);
+  --muted: oklch(0.24 0.012 260);
+  --muted-foreground: oklch(0.7 0.015 260);
+  --border: oklch(0.3 0.012 260);
+  --input: oklch(0.34 0.014 260);
+  --primary: oklch(0.68 0.15 262);
+  --primary-foreground: oklch(0.16 0.01 260);
+  --secondary: oklch(0.26 0.012 260);
+  --secondary-foreground: oklch(0.92 0.005 260);
+  --accent: oklch(0.28 0.03 262);
+  --accent-foreground: oklch(0.94 0.01 262);
+  --destructive: oklch(0.65 0.19 25);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.7 0.13 150);
+  --warning: oklch(0.8 0.13 80);
+  --ring: oklch(0.68 0.15 262);
+  --chart-input: #338ced;
+  --chart-output: #e76624;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family:
+      'Segoe UI Variable',
+      'Segoe UI',
+      system-ui,
+      -apple-system,
+      'Helvetica Neue',
+      sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}

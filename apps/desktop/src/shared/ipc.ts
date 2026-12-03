@@ -1,0 +1,467 @@
+// Typed IPC contract (design D5): every channel has a request and a response
+// schema. Main parses requests (rejecting bad payloads) and responses (Zod
+// objects strip unknown keys, so nothing outside the schema — e.g. a full API
+// key — can ever reach the renderer).
+import { z } from 'zod';
+import { CAPABILITIES, PROVIDER_IDS, TOOL_NAMES } from './domain.js';
+import type { InvokeChannel } from './channels.js';
+
+const providerId = z.enum(PROVIDER_IDS);
+const capability = z.enum(CAPABILITIES);
+const toolName = z.enum(TOOL_NAMES);
+const isoOrNull = z.string().nullable();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const empty = z.undefined().or(z.object({}).strict());
+const ok = z.object({ ok: z.literal(true) });
+const modelId = z.string().trim().min(1).max(200);
+
+export const INTEGRATION_IDS = ['claude-code', 'codex', 'claude-desktop'] as const;
+export const integrationId = z.enum(INTEGRATION_IDS);
+export type IntegrationId = z.infer<typeof integrationId>;
+
+// ---------- shared views ----------
+
+export const serverState = z.enum(['stopped', 'starting', 'running', 'stopping', 'error']);
+export const serverStatusView = z.object({
+  state: serverState,
+  owner: z.enum(['app', 'external']).nullable(),
+  port: z.number().int().nullable(),
+  endpoint: z.string().nullable(),
+  pid: z.number().int().nullable(),
+  startedAt: isoOrNull,
+  version: z.string().nullable(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  logPath: z.string(),
+  restarts: z.number().int(),
+});
+export type ServerStatusView = z.infer<typeof serverStatusView>;
+
+export const prefsView = z.object({
+  theme: z.enum(['system', 'light', 'dark']),
+  language: z.enum(['vi', 'en']),
+  launchAtLogin: z.boolean(),
+  backgroundMode: z.boolean(),
+  autoStartServer: z.boolean(),
+  wizardCompleted: z.boolean(),
+  firstCloseNoticeShown: z.boolean(),
+});
+export type Prefs = z.infer<typeof prefsView>;
+
+export const providerView = z.object({
+  id: providerId,
+  enabled: z.boolean(),
+  hasKey: z.boolean(),
+  maskedKey: z.string().nullable(),
+  lastTestAt: isoOrNull,
+  lastTestResult: z.string().nullable(),
+  keysUrl: z.string(),
+  billingUrl: z.string(),
+});
+export type ProviderView = z.infer<typeof providerView>;
+
+export const connectionResultView = z.object({
+  ok: z.boolean(),
+  errorCode: z.string().nullable(),
+  message: z.string(),
+});
+
+export const modelView = z.object({
+  providerId,
+  modelId: z.string(),
+  displayName: z.string().nullable(),
+  capabilities: z.array(capability),
+  enabled: z.boolean(),
+  source: z.enum(['discovered', 'user']),
+  validation: z.enum(['unknown', 'valid', 'invalid']),
+  checkedAt: isoOrNull,
+  needsConfig: z.boolean(),
+});
+export type ModelView = z.infer<typeof modelView>;
+export const modelDefaultView = z.object({
+  capability,
+  scope: z.union([providerId, z.literal('*')]),
+  providerId,
+  modelId: z.string(),
+});
+export type ModelDefaultView = z.infer<typeof modelDefaultView>;
+
+export const clientView = z.object({
+  id: z.string(),
+  name: z.string(),
+  tokenPrefix: z.string(),
+  permissions: z.array(toolName),
+  createdAt: z.string(),
+  lastSeenAt: isoOrNull,
+  tokenRotatedAt: isoOrNull,
+  revokedAt: isoOrNull,
+  integration: integrationId.nullable(),
+  integrationAppliedAt: isoOrNull,
+  status: z.enum(['configured', 'connected', 'revoked']),
+});
+export type ClientView = z.infer<typeof clientView>;
+
+export const toolView = z.object({
+  name: toolName,
+  enabled: z.boolean(),
+  paid: z.boolean(),
+  description: z.string(),
+  inputSchema: z.unknown(),
+});
+export type ToolView = z.infer<typeof toolView>;
+
+export const artifactView = z.object({
+  id: z.string(),
+  requestId: z.string(),
+  ownerClientId: z.string(),
+  ownerName: z.string().nullable(),
+  mimeType: z.string(),
+  sizeBytes: z.number(),
+  createdAt: z.string(),
+  fileName: z.string(),
+  previewUrl: z.string(),
+});
+export type ArtifactView = z.infer<typeof artifactView>;
+
+export const requestStateEnum = z.enum([
+  'pending',
+  'validating',
+  'authorized',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+  'timed_out',
+]);
+export const requestView = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  clientName: z.string().nullable(),
+  tool: toolName,
+  providerId: providerId.nullable(),
+  modelId: z.string().nullable(),
+  state: requestStateEnum,
+  startedAt: z.string(),
+  finishedAt: isoOrNull,
+  durationMs: z.number().nullable(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
+  cachedInputTokens: z.number().nullable(),
+  imageCount: z.number().nullable(),
+  errorCode: z.string().nullable(),
+  content: z.object({ input: z.string(), output: z.string().nullable() }).nullable(),
+});
+export type RequestView = z.infer<typeof requestView>;
+
+export const editableSettings = z.object({
+  port: z.number(),
+  outputDir: z.string().nullable(),
+  timeoutsMs: z.object({ text: z.number(), image: z.number(), review: z.number() }),
+  maxConcurrency: z.number(),
+  perProviderConcurrency: z.number(),
+  queueSize: z.number(),
+  rateLimitPerMinute: z.number(),
+  historyRetentionDays: z.number(),
+  storeContent: z.boolean(),
+  disabledTools: z.array(toolName),
+});
+export type EditableSettings = z.infer<typeof editableSettings>;
+
+const usageTotals = z.object({
+  requests: z.number(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cachedInputTokens: z.number(),
+  images: z.number(),
+  unknownUsage: z.number(),
+});
+export type UsageTotalsView = z.infer<typeof usageTotals>;
+const costView = z
+  .object({ micros: z.number(), excludedUnknown: z.number(), unpricedRequests: z.number() })
+  .nullable();
+
+export const usageQuery = z.object({
+  from: day,
+  to: day,
+  groupBy: z.enum(['none', 'provider', 'model', 'client']),
+  providerId: providerId.optional(),
+  modelId: z.string().optional(),
+  clientId: z.string().optional(),
+});
+export type UsageQuery = z.infer<typeof usageQuery>;
+
+export const usageSummaryView = z.object({
+  totals: usageTotals.extend({ cost: costView }),
+  daily: z.array(usageTotals.extend({ day })),
+  groups: z.array(
+    usageTotals.extend({ key: z.string(), label: z.string(), costMicros: z.number().nullable() }),
+  ),
+  hasPrices: z.boolean(),
+  options: z.object({
+    providers: z.array(providerId),
+    models: z.array(z.object({ providerId: z.string(), modelId: z.string() })),
+    clients: z.array(z.object({ id: z.string(), name: z.string() })),
+  }),
+});
+export type UsageSummaryView = z.infer<typeof usageSummaryView>;
+
+/** Prices are entered in USD and stored as integer micro-USD. */
+export const priceView = z.object({
+  providerId,
+  modelId: z.string(),
+  inputPerMtokMicros: z.number().int().nonnegative(),
+  outputPerMtokMicros: z.number().int().nonnegative(),
+  cachedInputPerMtokMicros: z.number().int().nonnegative().nullable(),
+  perImageMicros: z.number().int().nonnegative().nullable(),
+  updatedAt: z.string(),
+});
+export type PriceView = z.infer<typeof priceView>;
+
+export const integrationState = z.enum([
+  'not-installed',
+  'not-configured',
+  'configured',
+  'connected',
+  'stale',
+  'unknown',
+]);
+export const staleReason = z.enum(['port', 'command', 'token']);
+export const integrationView = z.object({
+  id: integrationId,
+  experimental: z.boolean(),
+  installed: z.boolean(),
+  automatic: z.boolean(),
+  version: z.string().nullable(),
+  state: integrationState,
+  staleReason: staleReason.nullable(),
+  configuredUrl: z.string().nullable(),
+  transport: z.enum(['http', 'stdio']).nullable(),
+  clientId: z.string().nullable(),
+  lastSeenAt: isoOrNull,
+  appliedAt: isoOrNull,
+  installUrl: z.string(),
+  backups: z.number().int(),
+  detail: z.string().nullable(),
+});
+export type IntegrationView = z.infer<typeof integrationView>;
+
+export const integrationPreview = z.object({
+  planId: z.string(),
+  kind: z.enum(['command', 'file', 'manual']),
+  target: z.string(),
+  commands: z.array(z.string()),
+  entry: z.string(),
+  notes: z.array(z.string()),
+});
+export type IntegrationPreview = z.infer<typeof integrationPreview>;
+
+export const manualGuideView = z.object({
+  steps: z.array(z.string()),
+  snippet: z.string(),
+  revealed: z.boolean(),
+});
+
+// ---------- contract ----------
+
+export const ipcContract = {
+  'app:info': {
+    request: empty,
+    response: z.object({
+      version: z.string(),
+      platform: z.string(),
+      arch: z.string(),
+      dataDir: z.string(),
+      packaged: z.boolean(),
+      cliPath: z.string().nullable(),
+    }),
+  },
+  'app:openLogs': { request: empty, response: ok },
+  'shell:openExternal': { request: z.object({ url: z.url({ protocol: /^https$/ }) }), response: ok },
+  'dialog:pickDirectory': {
+    request: z.object({ defaultPath: z.string().optional() }).optional(),
+    response: z.object({ path: z.string().nullable() }),
+  },
+  'prefs:get': { request: empty, response: prefsView },
+  'prefs:set': { request: prefsView.partial().strict(), response: prefsView },
+  'server:status': { request: empty, response: serverStatusView },
+  'server:start': { request: empty, response: serverStatusView },
+  'server:stop': { request: empty, response: serverStatusView },
+  'server:restart': { request: empty, response: serverStatusView },
+  'overview:get': {
+    request: empty,
+    response: z.object({
+      today: usageTotals,
+      recentErrors: z.array(
+        z.object({
+          id: z.string(),
+          tool: z.string(),
+          errorCode: z.string(),
+          at: z.string(),
+          clientName: z.string().nullable(),
+        }),
+      ),
+      recentClients: z.array(z.object({ id: z.string(), name: z.string(), lastSeenAt: z.string() })),
+      providersConfigured: z.number().int(),
+    }),
+  },
+  'providers:list': { request: empty, response: z.array(providerView) },
+  'providers:setKey': {
+    request: z
+      .object({
+        providerId,
+        key: z.string().trim().min(8).max(500).regex(/^\S+$/, 'API key must not contain spaces'),
+      })
+      .strict(),
+    response: providerView,
+  },
+  'providers:removeKey': { request: z.object({ providerId }).strict(), response: providerView },
+  'providers:test': { request: z.object({ providerId }).strict(), response: connectionResultView },
+  'providers:setEnabled': {
+    request: z.object({ providerId, enabled: z.boolean() }).strict(),
+    response: providerView,
+  },
+  'models:list': {
+    request: empty,
+    response: z.object({ models: z.array(modelView), defaults: z.array(modelDefaultView) }),
+  },
+  'models:refresh': {
+    request: z.object({ providerId }).strict(),
+    response: z.object({ added: z.number().int(), total: z.number().int() }),
+  },
+  'models:add': {
+    request: z.object({ providerId, modelId, capabilities: z.array(capability).min(1) }).strict(),
+    response: modelView,
+  },
+  'models:setEnabled': {
+    request: z.object({ providerId, modelId, enabled: z.boolean() }).strict(),
+    response: modelView,
+  },
+  'models:setCapabilities': {
+    request: z.object({ providerId, modelId, capabilities: z.array(capability) }).strict(),
+    response: modelView,
+  },
+  'models:setDefault': {
+    request: z
+      .object({ capability, scope: z.union([providerId, z.literal('*')]), providerId, modelId })
+      .strict(),
+    response: ok,
+  },
+  'models:clearDefault': {
+    request: z.object({ capability, scope: z.union([providerId, z.literal('*')]) }).strict(),
+    response: ok,
+  },
+  'clients:list': { request: empty, response: z.array(clientView) },
+  'clients:createManual': {
+    request: z
+      .object({
+        // Same rule as core ClientService names.
+        name: z
+          .string()
+          .trim()
+          .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'Use 1-64 letters, digits, dot, dash or underscore.'),
+        tools: z.array(toolName),
+        confirmPaid: z.boolean(),
+      })
+      .strict(),
+    // The only response that carries a token (shown once).
+    response: z.object({ client: clientView, token: z.string(), guide: z.array(z.string()) }),
+  },
+  'clients:setPermissions': {
+    request: z.object({ id: z.string(), tools: z.array(toolName), confirmPaid: z.boolean() }).strict(),
+    response: clientView,
+  },
+  'clients:rotate': {
+    request: z.object({ id: z.string() }).strict(),
+    // Manual clients get the new token once; integration clients are re-applied instead.
+    response: z.object({ client: clientView, token: z.string().nullable() }),
+  },
+  'clients:revoke': { request: z.object({ id: z.string() }).strict(), response: clientView },
+  'clients:remove': { request: z.object({ id: z.string() }).strict(), response: ok },
+  'tools:list': { request: empty, response: z.array(toolView) },
+  'tools:setEnabled': {
+    request: z.object({ name: toolName, enabled: z.boolean() }).strict(),
+    response: z.array(toolView),
+  },
+  'artifacts:list': {
+    request: z.object({ limit: z.number().int().min(1).max(500).optional() }).optional(),
+    response: z.array(artifactView),
+  },
+  'artifacts:delete': { request: z.object({ id: z.string() }).strict(), response: ok },
+  'artifacts:reveal': { request: z.object({ id: z.string() }).strict(), response: ok },
+  'history:list': {
+    request: z
+      .object({
+        state: requestStateEnum.optional(),
+        clientId: z.string().optional(),
+        providerId: providerId.optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        limit: z.number().int().min(1).max(1000).optional(),
+      })
+      .strict()
+      .optional(),
+    response: z.object({ requests: z.array(requestView), contentStored: z.boolean() }),
+  },
+  'settings:get': { request: empty, response: editableSettings },
+  'settings:update': {
+    request: z.object({ patch: z.record(z.string(), z.unknown()) }).strict(),
+    response: z.object({ settings: editableSettings, restartRequired: z.boolean() }),
+  },
+  'usage:summary': { request: usageQuery, response: usageSummaryView },
+  'usage:prices:list': { request: empty, response: z.array(priceView) },
+  'usage:prices:set': {
+    request: z
+      .object({
+        providerId,
+        modelId,
+        inputPerMtok: z.number().nonnegative().max(10_000),
+        outputPerMtok: z.number().nonnegative().max(10_000),
+        cachedInputPerMtok: z.number().nonnegative().max(10_000).nullable(),
+        perImage: z.number().nonnegative().max(1_000).nullable(),
+      })
+      .strict(),
+    response: priceView,
+  },
+  'usage:prices:remove': { request: z.object({ providerId, modelId }).strict(), response: ok },
+  'usage:exportCsv': {
+    request: usageQuery,
+    response: z.object({ saved: z.boolean(), rows: z.number().int() }),
+  },
+  'integrations:list': { request: empty, response: z.array(integrationView) },
+  'integrations:plan': {
+    request: z
+      .object({
+        id: integrationId,
+        tools: z.array(toolName),
+        confirmPaid: z.boolean(),
+        update: z.boolean().optional(),
+      })
+      .strict(),
+    response: integrationPreview,
+  },
+  'integrations:apply': { request: z.object({ planId: z.string() }).strict(), response: integrationView },
+  'integrations:cancel': { request: z.object({ planId: z.string() }).strict(), response: ok },
+  'integrations:manual': {
+    request: z.object({ planId: z.string(), reveal: z.boolean() }).strict(),
+    response: manualGuideView,
+  },
+  'integrations:disconnect': { request: z.object({ id: integrationId }).strict(), response: integrationView },
+  'integrations:restore': { request: z.object({ id: integrationId }).strict(), response: integrationView },
+  'integrations:openConfig': { request: z.object({ id: integrationId }).strict(), response: ok },
+} as const satisfies Record<InvokeChannel, { request: z.ZodType; response: z.ZodType }>;
+
+export type IpcContract = typeof ipcContract;
+export type IpcRequest<C extends InvokeChannel> = z.input<IpcContract[C]['request']>;
+export type IpcResponse<C extends InvokeChannel> = z.output<IpcContract[C]['response']>;
+
+/** Wire format of every invoke result. */
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcErrorShape };
+export interface IpcErrorShape {
+  code: string;
+  message: string;
+  fieldErrors?: Record<string, string>;
+}
+
+export type EventPayloads = {
+  'server:status': ServerStatusView;
+  'nav:goto': { route: string };
+};

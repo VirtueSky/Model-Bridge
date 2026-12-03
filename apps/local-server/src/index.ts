@@ -7,3 +7,6 @@ export * from './server.js';
 export * from './runtime-files.js';
 export * from './version.js';
 export * from './bridge.js';
+export { main as runCli, EXIT_ALREADY_RUNNING, EXIT_PORT_IN_USE } from './cli.js';
+export { configureCliRuntime, connectionGuide, type CliRuntime } from './cli-io.js';
+export * from './settings-spec.js';

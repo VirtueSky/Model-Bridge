@@ -1,0 +1,85 @@
+# Build và phát hành — ModelBridge Desktop
+
+Tài liệu cho người build và phát hành bản cài đặt. Hướng dẫn cho người dùng cuối nằm trong [README.md](../README.md).
+
+## Yêu cầu khi build
+
+- Node.js ≥ 22.13 và pnpm (`corepack enable`). Người dùng cài app **không** cần Node.js: app chạy bằng runtime Node của Electron ([ADR 0005](ADR/0005-electron-runtime.md)).
+- Build installer Windows trên Windows; build DMG macOS trên macOS. Không cross-build.
+- `pnpm install` chạy `postinstall` của `apps/desktop` để tải binary Electron (Electron 45 không tự tải trong lúc cài).
+
+## Lệnh
+
+```bash
+pnpm install --frozen-lockfile
+pnpm lint && pnpm typecheck && pnpm test           # unit + integration
+pnpm --filter desktop build                         # electron-vite → apps/desktop/out
+pnpm --filter desktop test:e2e                      # Playwright Electron (provider giả, không tốn phí)
+
+cd apps/desktop
+pnpm exec electron-builder --config electron-builder.config.cjs --win --x64     # → release/ModelBridge-Setup-<ver>-win-x64.exe
+pnpm exec electron-builder --config electron-builder.config.cjs --mac --arm64   # → release/ModelBridge-<ver>-mac-arm64.dmg
+pnpm exec electron-builder --config electron-builder.config.cjs --mac --x64     # → release/ModelBridge-<ver>-mac-x64.dmg
+# Chỉ thư mục đã giải nén để thử nhanh: thêm --dir
+```
+
+`pnpm --filter desktop dev` mở app ở chế độ phát triển (hot reload). Icon được sinh bằng `node apps/desktop/build/gen-icons.mjs` và đã commit sẵn.
+
+## Bản cài gồm những gì
+
+| Thành phần | Ghi chú |
+|---|---|
+| `ModelBridge.exe` / `ModelBridge.app` | Cùng một binary cho giao diện, MCP Server (`--cli serve`), CLI và stdio bridge (`--cli bridge`) |
+| `resources/app.asar` | Main, preload, renderer đã bundle; chỉ `@napi-rs/keyring` là dependency native, file `.node` nằm trong `app.asar.unpacked` |
+| `resources/bin/modelbridge(.cmd)` | Shim cho terminal: `modelbridge status`, `modelbridge start`, … |
+| Fuses | `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` tắt; `OnlyLoadAppFromAsar`, `EmbeddedAsarIntegrityValidation`, `EnableCookieEncryption` bật |
+
+### Windows (NSIS)
+
+- Cài cho **user hiện tại** (`%LOCALAPPDATA%\Programs\ModelBridge`), không cần quyền admin, có shortcut Start Menu.
+- Installer hỏi (có xác nhận) có thêm `modelbridge` vào PATH của user không. Nếu đồng ý, nó thêm `…\resources\bin` vào biến `Path` của user (HKCU), và uninstaller sẽ gỡ đúng mục đó. Cài im lặng (`/S`) không đụng PATH.
+- Uninstaller gọi `ModelBridge.exe --cli stop` để dừng server gracefully trước khi xóa file.
+
+### macOS (DMG)
+
+- Hai DMG riêng cho Apple Silicon (arm64) và Intel (x64). Kéo `ModelBridge.app` vào Applications.
+- Lệnh CLI: `/Applications/ModelBridge.app/Contents/Resources/bin/modelbridge`. Muốn dùng trong terminal thì tạo symlink, không cần sudo:
+  ```bash
+  mkdir -p ~/.local/bin && ln -sf /Applications/ModelBridge.app/Contents/Resources/bin/modelbridge ~/.local/bin/modelbridge
+  ```
+  Sau đó đảm bảo `~/.local/bin` nằm trong `PATH`.
+
+## Bản chưa ký
+
+> **Các bản build hiện tại CHƯA được ký số (Windows) và CHƯA được ký/notarize (macOS). Đây chưa phải bản phát hành chính thức.** Chỉ cài từ nguồn bạn tin cậy, ví dụ artifact của CI trong repo này, và đối chiếu checksum nếu có.
+
+Cảnh báo bạn sẽ gặp và cách vượt qua:
+
+- **Windows SmartScreen**: "Windows protected your PC". Bấm **More info** rồi **Run anyway**. Lý do: file chưa có chữ ký Authenticode nên chưa có "uy tín".
+- **macOS Gatekeeper**: "ModelBridge can't be opened because Apple cannot check it for malicious software". Mở **System Settings → Privacy & Security**, kéo xuống, bấm **Open Anyway**, rồi xác nhận. Cách khác: chuột phải vào app, chọn **Open**.
+
+Rủi ro: hệ điều hành không xác minh được nguồn gốc file, nên một bản bị sửa đổi sẽ không bị chặn. Ngoài ra, macOS có thể hỏi lại quyền truy cập Keychain sau mỗi lần cập nhật (binary chưa ký thay đổi chữ ký ad-hoc).
+
+## Gỡ cài đặt
+
+- **Windows**: Settings → Apps → ModelBridge → Uninstall. Server và app được dừng, file chương trình bị xóa, mục PATH do installer thêm bị gỡ.
+- **macOS**: thoát ModelBridge (menu bar → Thoát hẳn), rồi xóa `ModelBridge.app` khỏi Applications và xóa symlink `~/.local/bin/modelbridge` nếu có.
+
+**Dữ liệu người dùng được giữ lại** để cài lại hoặc dùng tiếp bằng CLI. Muốn xóa hẳn thì làm thủ công:
+
+| Dữ liệu | Windows | macOS |
+|---|---|---|
+| Database, log, cài đặt, backup cấu hình client | `%APPDATA%\ModelBridge` | `~/Library/Application Support/ModelBridge` |
+| API key | Credential Manager → Windows Credentials → các mục `ModelBridge` | Keychain Access → các mục `ModelBridge` |
+| Ảnh đã tạo | Thư mục output bạn đã chọn | Thư mục output bạn đã chọn |
+| Mục `modelbridge` trong cấu hình client | Bấm "Ngắt kết nối" trong app **trước khi gỡ**, hoặc chạy `claude mcp remove modelbridge --scope user` / `codex mcp remove modelbridge` | như Windows |
+
+Có thể xóa key bằng CLI trước khi gỡ: `modelbridge provider remove openai --yes` (tương tự với `anthropic`).
+
+## CI
+
+Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) chạy trên `windows-latest`, `macos-15` (arm64) và `macos-15-intel` (x64): frozen install → lint → typecheck → test → build → e2e → đóng gói, rồi upload installer làm artifact. Thiết kế ban đầu ghi `macos-13`/`macos-14`; đã đổi vì GitHub ngừng cung cấp runner `macos-13`.
+
+## Kiểm thử trước khi phát hành
+
+Xem [TESTING.md](TESTING.md): kết quả thật, ma trận OS, và các mục **Not tested**.

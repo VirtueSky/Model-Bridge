@@ -44,7 +44,7 @@ describe('migrations', () => {
     const v2: Migration = {
       version: MIGRATIONS.at(-1)!.version + 1,
       name: 'test add column',
-      up: (db) => db.exec('ALTER TABLE clients ADD COLUMN integration TEXT'),
+      up: (db) => db.exec('ALTER TABLE clients ADD COLUMN test_extra TEXT'),
     };
     const db2 = openDatabase(file, { migrations: [...MIGRATIONS, v2] });
     expect(currentVersion(db2)).toBe(v2.version);

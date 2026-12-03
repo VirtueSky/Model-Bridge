@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', 'openspec/**', '**/coverage/**'],
+    ignores: ['**/dist/**', '**/node_modules/**', 'openspec/**', '**/coverage/**', 'apps/desktop/out/**', 'apps/desktop/release/**', 'apps/desktop/spike/**', 'apps/desktop/test-results/**', 'apps/desktop/playwright-report/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -38,7 +38,12 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['**/*.test.ts', 'tests/**', 'scripts/**', '**/*.config.*'],
+    files: ['**/*.cjs'],
+    languageOptions: { globals: globals.node, sourceType: 'commonjs' },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
+    files: ['**/*.test.ts', 'tests/**', 'scripts/**', '**/*.config.*', 'apps/desktop/build/**', 'apps/desktop/e2e/**'],
     rules: { 'no-console': 'off' },
   },
 );

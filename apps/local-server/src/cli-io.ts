@@ -1,5 +1,31 @@
 import { createInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+
+/**
+ * Host hooks for running the CLI inside another runtime (the Electron app's
+ * `--cli` mode, ADR 0005). Plain Node uses the defaults.
+ */
+export interface CliRuntime {
+  /** argv prefix that re-launches this CLI, e.g. `[node, bin.js]` or `[ModelBridge.exe, '--cli']`. */
+  selfCommand(): string[];
+  /** Readable stdin. Electron's main process cannot use `process.stdin` on Windows. */
+  stdin(): Readable;
+}
+
+const defaultRuntime: CliRuntime = {
+  selfCommand: () => [process.execPath, fileURLToPath(new URL('./bin.js', import.meta.url))],
+  stdin: () => process.stdin,
+};
+let runtime: CliRuntime = defaultRuntime;
+
+export function configureCliRuntime(overrides: Partial<CliRuntime>): void {
+  runtime = { ...defaultRuntime, ...overrides };
+}
+
+export function cliStdin(): Readable {
+  return runtime.stdin();
+}
 
 export class CliError extends Error {
   constructor(
@@ -23,7 +49,7 @@ export interface Io {
 
 async function readAllStdin(): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  for await (const chunk of cliStdin()) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks).toString('utf8');
 }
 
@@ -67,7 +93,7 @@ export const processIo: Io = {
 
 /** Absolute command that launches this CLI (works without a global install). */
 export function selfCommand(): string[] {
-  return [process.execPath, fileURLToPath(new URL('./bin.js', import.meta.url))];
+  return runtime.selfCommand();
 }
 
 const quote = (s: string) => (/[\s"']/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
