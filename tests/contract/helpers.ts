@@ -12,6 +12,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const win = process.platform === 'win32';
+const mac = process.platform === 'darwin';
 export const EXE = path.resolve(here, '../../target/debug', win ? 'modelbridge-cli.exe' : 'modelbridge-cli');
 export const OPENAI_KEY = 'sk-proj-TESTKEY0123456789abcdefXYZ';
 export const OPENAI_KEY_2 = 'sk-proj-SECONDKEY0123456789abcXYZ';
@@ -106,6 +107,7 @@ export class Sandbox {
   readonly bin = path.join(this.root, 'bin');
   readonly log = path.join(this.root, 'calls.jsonl');
   readonly service = `ModelBridge-test-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  private readonly keychain = path.join(this.root, 'Library/Keychains/login.keychain-db');
   readonly env: Record<string, string>;
   private server: ChildProcess | null = null;
   url = '';
@@ -137,6 +139,17 @@ export class Sandbox {
       MODELBRIDGE_KEYRING_SERVICE: this.service,
       MODELBRIDGE_E2E: '1',
     };
+    // macOS looks for the default keychain under HOME, so this one needs its own.
+    if (mac) {
+      mkdirSync(path.dirname(this.keychain), { recursive: true });
+      mkdirSync(path.join(this.root, 'Library/Preferences'), { recursive: true });
+      this.security('create-keychain', '-p', '', this.keychain);
+      this.security('set-keychain-settings', this.keychain); // no auto-lock
+    }
+  }
+
+  private security(...args: string[]): void {
+    execFileSync('/usr/bin/security', args, { env: this.env, timeout: 20_000 });
   }
 
   useApi(api: MockApi): void {
@@ -216,6 +229,7 @@ export class Sandbox {
       this.server.kill();
     }
     for (const p of ['openai', 'anthropic']) await this.run(['provider', 'remove', p, '--yes']);
+    if (mac) this.security('delete-keychain', this.keychain);
     rmSync(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
