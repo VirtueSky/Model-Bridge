@@ -1,5 +1,4 @@
 import {
-  Activity,
   BarChart3,
   Boxes,
   Cable,
@@ -12,12 +11,14 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LoadingState, ServerStateBadge } from '@/components/common';
+import { LoadingState } from '@/components/common';
+import { DynamicIsland } from '@/components/dynamic-island';
+import { Drop, PageIcon, TitleBar, type DropIcon } from '@/components/glass';
 import { UpdateBanner } from '@/components/updates';
 import { setLanguage } from '@/i18n';
-import { useIpcQuery, useServerStatus } from '@/lib/hooks';
+import { useIpcQuery } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { ArtifactsPage } from '@/pages/Artifacts';
 import { ClientsPage } from '@/pages/Clients';
@@ -48,18 +49,18 @@ export const ROUTES = [
 ] as const;
 export type Route = (typeof ROUTES)[number];
 
-const ICONS: Record<Route, ComponentType<{ className?: string }>> = {
-  overview: LayoutDashboard,
-  connections: Cable,
-  providers: KeyRound,
-  models: Boxes,
-  workspaces: FolderGit2,
-  clients: Users,
-  tools: Wrench,
-  usage: BarChart3,
-  artifacts: Images,
-  history: History,
-  settings: SettingsIcon,
+const ICONS: Record<Route, DropIcon> = {
+  overview: { icon: LayoutDashboard, hue: 255 },
+  connections: { icon: Cable, hue: 195 },
+  providers: { icon: KeyRound, hue: 75 },
+  models: { icon: Boxes, hue: 300 },
+  workspaces: { icon: FolderGit2, hue: 150 },
+  clients: { icon: Users, hue: 230 },
+  tools: { icon: Wrench, hue: 45 },
+  usage: { icon: BarChart3, hue: 165 },
+  artifacts: { icon: Images, hue: 345 },
+  history: { icon: History, hue: 280 },
+  settings: { icon: SettingsIcon, hue: 265 },
 };
 
 export interface Nav {
@@ -81,10 +82,20 @@ function useTheme(theme: Prefs['theme'] | undefined) {
   }, [theme]);
 }
 
+/** Window backdrop and title bar around every screen. */
+function Shell({ island, children }: { island?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="backdrop" aria-hidden />
+      <TitleBar>{island}</TitleBar>
+      {children}
+    </div>
+  );
+}
+
 export function App() {
   const { t } = useTranslation();
   const prefs = useIpcQuery('prefs:get');
-  const status = useServerStatus();
   const [route, setRoute] = useState<Route>('overview');
   const [wizard, setWizard] = useState<boolean | null>(null);
 
@@ -105,8 +116,15 @@ export function App() {
 
   const nav: Nav = { go: setRoute, startWizard: () => setWizard(true) };
 
-  if (!prefs.data || wizard === null) return <LoadingState />;
-  if (wizard) return <Wizard onDone={() => setWizard(false)} nav={nav} />;
+  if (!prefs.data || wizard === null) return <Shell><LoadingState /></Shell>;
+  if (wizard)
+    return (
+      <Shell>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Wizard onDone={() => setWizard(false)} nav={nav} />
+        </div>
+      </Shell>
+    );
 
   const Page = {
     overview: OverviewPage,
@@ -123,17 +141,12 @@ export function App() {
   }[route];
 
   return (
-    <div className="flex h-full">
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-card">
-        <div className="flex items-center gap-2 px-4 py-4">
-          <Activity className="size-5 text-primary" aria-hidden />
-          <span className="font-semibold">ModelBridge</span>
-        </div>
-        <nav aria-label={t('nav.label')} className="flex-1 px-2">
-          <ul className="flex flex-col gap-0.5">
-            {ROUTES.map((r) => {
-              const Icon = ICONS[r];
-              return (
+    <Shell island={<DynamicIsland />}>
+      <div className="flex min-h-0 flex-1 gap-1 px-2 pb-2">
+        <aside className="glass flex w-56 shrink-0 flex-col overflow-y-auto rounded-3xl">
+          <nav aria-label={t('nav.label')} className="p-2">
+            <ul className="flex flex-col gap-0.5">
+              {ROUTES.map((r) => (
                 <li key={r}>
                   <button
                     type="button"
@@ -141,27 +154,30 @@ export function App() {
                     aria-current={route === r ? 'page' : undefined}
                     onClick={() => setRoute(r)}
                     className={cn(
-                      'flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
-                      route === r ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground',
+                      'group flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                      route === r
+                        ? 'bg-accent font-medium text-accent-foreground shadow-[inset_0_1px_0_var(--glass-edge)]'
+                        : 'text-muted-foreground',
                     )}
                   >
-                    <Icon className="size-4" />
+                    <Drop
+                      {...ICONS[r]}
+                      className="size-7 transition-[scale] duration-300 ease-out group-hover:scale-112"
+                    />
                     {t(`nav.${r}`)}
                   </button>
                 </li>
-              );
-            })}
-          </ul>
-        </nav>
-        <div className="border-t px-4 py-3 text-xs text-muted-foreground">
-          <ServerStateBadge status={status} />
-          {status?.endpoint && <p className="mt-1.5 truncate font-mono">{status.endpoint}</p>}
-        </div>
-      </aside>
-      <main className="flex-1 overflow-y-auto px-8 py-6" data-testid={`page-${route}`}>
-        {route !== 'settings' && <UpdateBanner />}
-        <Page nav={nav} />
-      </main>
-    </div>
+              ))}
+            </ul>
+          </nav>
+        </aside>
+        <main className="flex-1 overflow-y-auto rounded-3xl px-6 py-4" data-testid={`page-${route}`}>
+          {route !== 'settings' && <UpdateBanner />}
+          <PageIcon value={ICONS[route]}>
+            <Page nav={nav} />
+          </PageIcon>
+        </main>
+      </div>
+    </Shell>
   );
 }

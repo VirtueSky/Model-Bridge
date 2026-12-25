@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Copy, Inbox, Loader2, RefreshCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Drop, usePageIcon } from '@/components/glass';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,11 +25,15 @@ export function PageHeader({
   description?: ReactNode;
   actions?: ReactNode;
 }) {
+  const icon = usePageIcon();
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{description}</p>}
+      <div className="flex min-w-0 items-start gap-3">
+        {icon && <Drop {...icon} className="size-11" />}
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {description && <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{description}</p>}
+        </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -51,7 +56,7 @@ export function LoadingState({ label }: { label?: string }) {
 export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-10 text-center">
-      <Inbox className="size-6 text-muted-foreground" aria-hidden />
+      <Drop icon={Inbox} hue={235} className="size-10" />
       <p className="font-medium">{title}</p>
       {children && <div className="max-w-md text-sm text-muted-foreground">{children}</div>}
     </div>

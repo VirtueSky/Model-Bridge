@@ -41,6 +41,7 @@ export const en: Messages<typeof vi> = {
       stopping: 'Stopping',
       error: 'Error',
     },
+    islandLabel: 'Server status: show details',
     fromTerminal: 'from terminal',
     start: 'Start server',
     stop: 'Stop server',

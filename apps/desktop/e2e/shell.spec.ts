@@ -184,3 +184,25 @@ test('reloading the renderer does not interrupt a running tool call', async () =
     await mock.close();
   }
 });
+
+test('Dynamic Island: opens with the server controls, closes on Escape and on a click outside', async () => {
+  data = await createTestData();
+  const h = await launchApp(data);
+  const { page } = h;
+  try {
+    const island = page.getByTestId('island');
+    const details = page.getByTestId('island-details');
+    await expect(island).toHaveAttribute('aria-expanded', 'false');
+    await island.focus();
+    await page.keyboard.press('Enter');
+    await expect(details.getByRole('button').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await island.click();
+    await expect(details).toBeVisible();
+    await page.getByTestId('page-overview').click({ position: { x: 5, y: 300 } });
+    await expect(details).toHaveCount(0);
+  } finally {
+    await h.quit();
+  }
+});

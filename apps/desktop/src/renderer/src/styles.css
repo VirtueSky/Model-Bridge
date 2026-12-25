@@ -4,44 +4,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: oklch(0.985 0.002 260);
+  --background: oklch(0.94 0.018 262);
   --foreground: oklch(0.2 0.02 260);
-  --card: oklch(1 0 0);
+  --card: oklch(1 0 0 / 58%);
+  --surface: oklch(0.985 0.004 260); /* opaque: chart gaps, native menus */
+  --popover: oklch(0.99 0.003 260 / 86%);
+  --glass-edge: oklch(1 0 0 / 85%);
+  --glass-shadow: oklch(0.35 0.06 265 / 14%);
   --card-foreground: oklch(0.2 0.02 260);
-  --muted: oklch(0.955 0.005 260);
-  --muted-foreground: oklch(0.48 0.02 260);
-  --border: oklch(0.91 0.006 260);
-  --input: oklch(0.88 0.008 260);
+  --muted: oklch(0.45 0.04 262 / 9%);
+  --muted-foreground: oklch(0.42 0.02 260);
+  --border: oklch(0.4 0.03 262 / 13%);
+  --input: oklch(0.4 0.03 262 / 22%);
   --primary: oklch(0.5 0.17 262);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.95 0.008 260);
+  --secondary: oklch(0.45 0.04 262 / 11%);
   --secondary-foreground: oklch(0.25 0.02 260);
-  --accent: oklch(0.94 0.02 262);
+  --accent: oklch(0.5 0.12 262 / 13%);
   --accent-foreground: oklch(0.25 0.05 262);
   --destructive: oklch(0.56 0.2 25);
   --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.55 0.13 150);
+  --success: oklch(0.5 0.13 150);
   --warning: oklch(0.7 0.14 75);
   --ring: oklch(0.55 0.17 262);
   --chart-input: #257de0; /* dataviz slot 1, validated */
   --chart-output: #f47230; /* slot 2; <3:1 on white → legend + table view */
-  --radius: 0.6rem;
+  --radius: 1.1rem;
 }
 
 .dark {
-  --background: oklch(0.16 0.01 260);
+  --background: oklch(0.17 0.02 264);
   --foreground: oklch(0.94 0.005 260);
-  --card: oklch(0.2 0.012 260);
+  --card: oklch(0.32 0.02 264 / 48%);
+  --surface: oklch(0.22 0.015 262);
+  --popover: oklch(0.23 0.018 262 / 86%);
+  --glass-edge: oklch(1 0 0 / 16%);
+  --glass-shadow: oklch(0 0 0 / 34%);
   --card-foreground: oklch(0.94 0.005 260);
-  --muted: oklch(0.24 0.012 260);
-  --muted-foreground: oklch(0.7 0.015 260);
-  --border: oklch(0.3 0.012 260);
-  --input: oklch(0.34 0.014 260);
+  --muted: oklch(1 0 0 / 8%);
+  --muted-foreground: oklch(0.78 0.015 260);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 20%);
   --primary: oklch(0.68 0.15 262);
   --primary-foreground: oklch(0.16 0.01 260);
-  --secondary: oklch(0.26 0.012 260);
+  --secondary: oklch(1 0 0 / 11%);
   --secondary-foreground: oklch(0.92 0.005 260);
-  --accent: oklch(0.28 0.03 262);
+  --accent: oklch(0.75 0.1 262 / 18%);
   --accent-foreground: oklch(0.94 0.01 262);
   --destructive: oklch(0.65 0.19 25);
   --destructive-foreground: oklch(0.99 0 0);
@@ -57,6 +65,7 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
@@ -80,14 +89,22 @@
 @layer base {
   * {
     border-color: var(--border);
+    scrollbar-color: var(--input) transparent;
+    scrollbar-width: thin;
   }
   html,
   body,
   #root {
     height: 100%;
   }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   body {
-    background: var(--background);
+    background: transparent;
     color: var(--foreground);
     font-family:
       'Segoe UI Variable',
@@ -99,8 +116,141 @@
     font-size: 14px;
     -webkit-font-smoothing: antialiased;
   }
+  option {
+    background: var(--surface);
+    color: var(--foreground);
+  }
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+}
+
+/* ---------- liquid glass ---------- */
+
+@layer components {
+  /*
+   * Window backdrop: soft colour pools over the OS material. --backdrop-alpha is
+   * lowered by the main process only when the window itself is see-through.
+   */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+      radial-gradient(55rem 38rem at 8% -8%, oklch(0.72 0.15 250 / 34%), transparent 70%),
+      radial-gradient(46rem 36rem at 102% 12%, oklch(0.74 0.15 315 / 26%), transparent 70%),
+      radial-gradient(52rem 40rem at 62% 112%, oklch(0.8 0.12 195 / 28%), transparent 70%),
+      color-mix(in oklch, var(--background) var(--backdrop-alpha, 100%), transparent);
+  }
+
+  /*
+   * A pane of glass: translucent fill, bright rim on top, soft shadow. No
+   * backdrop-filter here: what lies behind panes is already smooth, and blurring
+   * every card would make scrolling expensive.
+   */
+  .glass {
+    border: 1px solid var(--border);
+    background: linear-gradient(160deg, color-mix(in oklch, var(--glass-edge) 32%, transparent), transparent 42%), var(--card);
+    box-shadow:
+      inset 0 1px 0 var(--glass-edge),
+      inset 0 -1px 0 color-mix(in oklch, var(--glass-edge) 28%, transparent),
+      0 10px 30px -14px var(--glass-shadow);
+  }
+
+  /* Glass that floats over real content, so it does need the blur. */
+  .glass-float {
+    border: 1px solid var(--border);
+    background: var(--popover);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow:
+      inset 0 1px 0 var(--glass-edge),
+      0 24px 60px -18px oklch(0 0 0 / 45%);
+  }
+
+  /* Water drop behind an icon: --drop is its colour. */
+  .drop {
+    position: relative;
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    isolation: isolate;
+    color: white;
+  }
+  .drop::before {
+    content: '';
+    position: absolute;
+    inset: 7% 7% 3%;
+    z-index: -1;
+    border-radius: 14% 50% 50% 50%;
+    rotate: 45deg;
+    background:
+      radial-gradient(circle at 34% 40%, oklch(1 0 0 / 60%), transparent 34%),
+      linear-gradient(135deg, color-mix(in oklch, var(--drop) 76%, white), var(--drop) 48%, color-mix(in oklch, var(--drop) 76%, black));
+    box-shadow:
+      inset 1px 1px 1px oklch(1 0 0 / 65%),
+      inset -2px -2px 4px color-mix(in oklch, var(--drop) 55%, white),
+      2px 2px 7px -1px color-mix(in oklch, var(--drop) 55%, transparent);
+  }
+  /* The drop is widest below its middle, so the icon sits a little low. */
+  .drop > svg {
+    width: 46%;
+    height: 46%;
+    translate: 0 8%;
+    stroke-width: 2.4;
+  }
+
+  /* Status pill in the title bar; always dark, like the hardware it imitates. */
+  .island {
+    border: 1px solid oklch(1 0 0 / 14%);
+    border-radius: 22px;
+    background: oklch(0.1 0.01 264 / 90%);
+    color: var(--foreground);
+    backdrop-filter: blur(24px) saturate(180%);
+    box-shadow:
+      inset 0 1px 0 oklch(1 0 0 / 18%),
+      0 10px 28px -10px oklch(0 0 0 / 55%);
+  }
+  .island-details {
+    interpolate-size: allow-keywords;
+    overflow: hidden;
+    width: 21rem;
+    height: auto;
+    opacity: 1;
+    transition:
+      width 420ms cubic-bezier(0.3, 1.35, 0.5, 1),
+      height 420ms cubic-bezier(0.3, 1.35, 0.5, 1),
+      opacity 240ms ease;
+    @starting-style {
+      width: 11rem;
+      height: 0;
+      opacity: 0;
+    }
+  }
+
+  .app-drag {
+    -webkit-app-region: drag;
+  }
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .island-details {
+      transition: none;
+    }
+  }
+}
+
+/* The user asked the OS for less transparency. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --backdrop-alpha: 100% !important;
+    --card: var(--surface);
+    --popover: var(--surface);
+  }
+  .dark {
+    --card: var(--surface);
+    --popover: var(--surface);
   }
 }

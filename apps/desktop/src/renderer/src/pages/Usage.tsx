@@ -157,7 +157,7 @@ function DailyChart({ s }: { s: UsageSummaryView }) {
                 <Tooltip
                   cursor={{ fill: 'var(--muted)', opacity: 0.6 }}
                   contentStyle={{
-                    background: 'var(--card)',
+                    background: 'var(--surface)',
                     border: '1px solid var(--border)',
                     borderRadius: 8,
                     color: 'var(--card-foreground)',
@@ -179,7 +179,7 @@ function DailyChart({ s }: { s: UsageSummaryView }) {
                   name={t('usage.inputTokens')}
                   stackId="t"
                   fill="var(--chart-input)"
-                  stroke="var(--card)"
+                  stroke="var(--surface)"
                   strokeWidth={2}
                 />
                 <Bar
@@ -187,7 +187,7 @@ function DailyChart({ s }: { s: UsageSummaryView }) {
                   name={t('usage.outputTokens')}
                   stackId="t"
                   fill="var(--chart-output)"
-                  stroke="var(--card)"
+                  stroke="var(--surface)"
                   strokeWidth={2}
                   radius={[4, 4, 0, 0]}
                 />

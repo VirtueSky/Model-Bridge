@@ -37,6 +37,7 @@ export const vi = {
       stopping: 'Đang dừng',
       error: 'Lỗi',
     },
+    islandLabel: 'Trạng thái server: xem chi tiết',
     fromTerminal: 'từ terminal',
     start: 'Bật server',
     stop: 'Dừng server',
