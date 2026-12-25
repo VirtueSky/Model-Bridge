@@ -46,6 +46,8 @@ Sáu bước, bỏ qua được và quay lại được:
 
 Màn hình **Providers** đặt phần tài khoản lên đầu: trạng thái đăng nhập, phiên bản (cảnh báo nếu nằm ngoài dải đã kiểm chứng), nút kiểm tra lại, nút đăng nhập và ô đặt đường dẫn CLI nếu CLI không nằm trong PATH. API key nằm trong mục **Nâng cao** có thể mở ra.
 
+**Nhiều tài khoản**: mỗi provider lưu được nhiều tài khoản (hoặc nhiều API key). Bấm **Thêm tài khoản**, đặt tên và đăng nhập một lần; sau đó bấm **Chuyển sang** để đổi tài khoản mà không cần đăng xuất. Thay đổi có hiệu lực từ lời gọi kế tiếp, không cần khởi động lại server; lời gọi đang chạy vẫn dùng tài khoản cũ. Việc chuyển chỉ áp dụng cho các lời gọi qua ModelBridge, không đổi tài khoản của Claude Code / Codex bạn tự mở. ModelBridge không bao giờ tự chuyển tài khoản khi hết hạn mức.
+
 ![Màn hình Providers](docs/images/light-providers.png)
 
 ### 3. Kết nối Claude Code, Codex (và Claude Desktop, thử nghiệm)

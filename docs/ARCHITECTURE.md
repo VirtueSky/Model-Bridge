@@ -70,9 +70,10 @@ Ranh giới `core` được giữ bằng test [`packages/core/test/boundaries.te
 ## Dữ liệu
 
 - Thư mục dữ liệu: `MODELBRIDGE_HOME`, mặc định `%APPDATA%\ModelBridge` (Windows), `~/Library/Application Support/ModelBridge` (macOS). Mặc định này trùng `userData` của Electron.
-- `modelbridge.db` (SQLite WAL) gồm các bảng `settings`, `providers`, `models`, `model_defaults`, `clients`, `client_permissions`, `requests` (thêm `workspace_id`, `agent_mode`), `artifacts`, `usage_daily`, `model_prices`, `workspaces`. Bảng `providers` có thêm `executable_path`, `cli_version`, `auth_status`, `auth_checked_at` cho provider CLI. Migration chỉ tiến lên ([`migrations.ts`](../packages/storage-local/src/migrations.ts)).
+- `modelbridge.db` (SQLite WAL) gồm các bảng `settings`, `providers`, `models`, `model_defaults`, `clients`, `client_permissions`, `requests` (thêm `workspace_id`, `agent_mode`), `artifacts`, `usage_daily`, `model_prices`, `workspaces`, `provider_accounts`. Bảng `providers` có thêm `executable_path`, `cli_version`, `auth_status`, `auth_checked_at` cho provider CLI. Migration chỉ tiến lên ([`migrations.ts`](../packages/storage-local/src/migrations.ts)).
 - Provider CLI không có credential trong ModelBridge: phiên đăng nhập do chính CLI quản lý, ModelBridge không đọc file đó.
-- API key nằm trong OS keychain (service `ModelBridge`, account `provider:<id>`). DB chỉ lưu `credential_ref` và key đã che.
+- Mỗi provider có một hoặc nhiều tài khoản trong `provider_accounts`; `providers.active_account_id` chỉ tài khoản đang dùng và trạng thái của nó được chép sang `providers` để router dùng ([`accounts.ts`](../apps/local-server/src/accounts.ts)). Tài khoản CLI thêm vào có thư mục cấu hình riêng `cli-accounts/<provider>/<account>/`, truyền cho CLI qua `CLAUDE_CONFIG_DIR` / `CODEX_HOME`.
+- API key nằm trong OS keychain (service `ModelBridge`, account `provider:<id>`, các key thêm vào là `provider:<id>:<account>`). DB chỉ lưu `credential_ref` và key đã che.
 - Artifact được lưu tại `<output-dir>/<YYYY-MM-DD>/art_<ulid>.<ext>`; DB chỉ lưu đường dẫn tương đối.
 - File runtime:
   - `server.lock`: single instance.

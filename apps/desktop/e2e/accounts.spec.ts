@@ -1,6 +1,6 @@
 // CLI account providers, account-first wizard, workspaces and subscription usage
 // (add-cli-account-providers 8.2–8.5) with fake Claude Code / Codex CLIs.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -55,6 +55,34 @@ test('Providers: account cards first; not installed, logged out → log in from 
   await page.getByTestId('account-check-claude-cli').click();
   await expect(state(page, 'claude-cli')).toHaveAttribute('data-state', 'logged_in');
   expect(readFileSync(cli.log, 'utf8')).not.toContain('"run":true'); // checks never run a model
+});
+
+test('Providers: add a second Claude account, log in to it and switch back and forth without logging out', async () => {
+  data = await createTestData();
+  const cli = await installFakeCli(data, ['claude']);
+  const { authFile: _a, ...cliEnv } = cliProviderEnv(data, cli, 'logged_in');
+  h = await launchApp(data, cliEnv);
+  const { page } = h;
+  await page.locator('[data-route="providers"]').click();
+  await page.getByTestId('account-add-claude-cli').click();
+  await page.getByTestId('account-add-label-claude-cli').fill('Work');
+  await page.getByTestId('account-add-save-claude-cli').click();
+  const work = page.locator('[data-testid^="account-row-acc_"]');
+  await expect(work).toContainText('Work');
+  await expect(work).toHaveAttribute('data-active', 'false');
+  const id = ((await work.getAttribute('data-testid')) ?? '').replace('account-row-', '');
+  const home = path.join(data.dir, 'cli-accounts', 'claude-cli', id);
+  await expect.poll(() => existsSync(home)).toBe(true); // created when the login terminal opens
+  writeFileSync(path.join(home, 'fake-login'), 'work@example.com');
+  await page.getByTestId('account-check-claude-cli').click();
+  await expect(work).toContainText('work@example.com');
+
+  await page.getByTestId(`account-use-${id}`).click();
+  await expect(work).toHaveAttribute('data-active', 'true');
+  await expect(state(page, 'claude-cli')).toHaveAttribute('data-state', 'logged_in');
+  await page.getByTestId('account-use-default-claude-cli').click();
+  await expect(work).toHaveAttribute('data-active', 'false');
+  await expect(state(page, 'claude-cli')).toHaveAttribute('data-state', 'logged_in');
 });
 
 test('wizard with logged-in accounts only: no API key, defaults for claude-cli and codex-cli, server running, Claude Code connected', async () => {

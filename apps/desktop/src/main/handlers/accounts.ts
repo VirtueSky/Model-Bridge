@@ -1,4 +1,4 @@
-// IPC handlers for CLI account providers (claude-cli, codex-cli) and workspaces
+// IPC handlers for provider accounts, CLI account providers (claude-cli, codex-cli) and workspaces
 // (change add-cli-account-providers, task 8.1). Same repositories and adapters
 // as the CLI admin commands.
 import path from 'node:path';
@@ -10,6 +10,7 @@ import type { CliProviderView, WorkspaceView } from '../../shared/ipc.js';
 import { UserFacingError, type Handlers } from '../ipc/router.js';
 import type { Services } from '../services.js';
 import { loginTerminalCommand } from '../terminal.js';
+import { accountView } from './data.js';
 
 const RECENT_DAYS = 30;
 
@@ -23,6 +24,7 @@ export function createAccountHandlers(s: Services): Handlers {
   };
 
   const cliView = (id: CliProviderId): CliProviderView => {
+    const accounts = ctx.accounts.list(id).map(accountView);
     const p = ctx.repos.providers.get(id);
     const adapter = adapterOf(id);
     const installed = Boolean(p.authCheckedAt) && p.lastTestResult !== CLI_NOT_INSTALLED;
@@ -38,6 +40,7 @@ export function createAccountHandlers(s: Services): Handlers {
       verifiedRange: [...adapter.profile.versionRange],
       authStatus: installed ? (p.authStatus ?? 'unknown') : 'unknown',
       checkedAt: p.authCheckedAt ?? null,
+      accounts,
       installUrl: adapter.profile.installUrl,
       usageUrl: PROVIDER_LINKS[id].billingUrl,
       loginCommand: adapter.profile.login.display,
@@ -94,12 +97,34 @@ export function createAccountHandlers(s: Services): Handlers {
       await ctx.refreshCliStatus(providerId);
       return cliView(providerId);
     },
-    'cli:openLogin': async ({ providerId }) => {
+    'cli:openLogin': async ({ providerId, accountId }) => {
       const adapter = adapterOf(providerId);
       const exe = adapter.resolveExecutable();
       if (!exe) throw new UserFacingError('MODEL_UNAVAILABLE', 'The CLI was not found. Install it or set its path first.');
       // Fixed argv from the profile; nothing from the renderer reaches the command line.
-      await s.shell.launchDetached(loginTerminalCommand(process.platform, exe, adapter.profile.login.args));
+      const { configDir } = ctx.accounts.cliSession(providerId, accountId);
+      await s.shell.launchDetached(
+        loginTerminalCommand(
+          process.platform,
+          exe,
+          adapter.profile.login.args,
+          configDir ? { [adapter.profile.configDirEnv]: configDir } : {},
+        ),
+      );
+      return { ok: true as const };
+    },
+
+    'accounts:add': async ({ providerId, label, key }) => accountView(await ctx.accounts.add(providerId, { label, key })),
+    'accounts:activate': ({ providerId, accountId }) => {
+      ctx.accounts.activate(providerId, accountId);
+      return { ok: true as const };
+    },
+    'accounts:rename': ({ providerId, accountId, label }) => {
+      ctx.accounts.rename(providerId, accountId, label);
+      return { ok: true as const };
+    },
+    'accounts:remove': async ({ providerId, accountId }) => {
+      await ctx.accounts.remove(providerId, accountId);
       return { ok: true as const };
     },
 

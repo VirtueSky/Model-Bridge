@@ -33,6 +33,9 @@ export const codexProfile: CliProfile = {
     return code === 0 ? 'unknown' : 'logged_out';
   },
   login: { args: ['login'], display: 'codex login' },
+  logoutArgs: ['logout'],
+  configDirEnv: 'CODEX_HOME',
+  loginOverrideEnv: ['CODEX_ACCESS_TOKEN'],
   buildArgs(inv) {
     const args = [
       'exec',

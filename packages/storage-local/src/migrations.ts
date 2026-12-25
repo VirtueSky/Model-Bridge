@@ -171,6 +171,31 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Several accounts per provider. Additive only: the active account is
+    // mirrored into `providers`. Existing logins are adopted on first use
+    // (SqliteProviderAccountRepo), not here.
+    version: 4,
+    name: 'provider accounts',
+    up(db) {
+      db.exec(`
+        CREATE TABLE provider_accounts (
+          id TEXT PRIMARY KEY,
+          provider_id TEXT NOT NULL REFERENCES providers(id),
+          label TEXT NOT NULL,
+          is_default INTEGER NOT NULL DEFAULT 0,
+          masked_key TEXT,
+          auth_status TEXT,
+          identity TEXT,
+          last_test_at TEXT,
+          last_test_result TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX provider_accounts_provider ON provider_accounts(provider_id);
+        ALTER TABLE providers ADD COLUMN active_account_id TEXT;
+      `);
+    },
+  },
 ];
 
 export function currentVersion(db: DatabaseSync): number {

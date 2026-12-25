@@ -23,7 +23,7 @@ import {
 } from '@modelbridge/core';
 import { inVerifiedRange as compareVersionRange } from '@modelbridge/providers';
 import { isExecutableFile } from '@modelbridge/proc';
-import { credentialRef, dataPaths, resolveDataDir } from '@modelbridge/storage-local';
+import { dataPaths, resolveDataDir } from '@modelbridge/storage-local';
 import { runBridge } from './bridge.js';
 import { CliError, cliStdin, connectionGuide, processIo, selfCommand, table, type Io } from './cli-io.js';
 import { createAppContext, type AppContext } from './context.js';
@@ -337,8 +337,9 @@ export function buildProgram(io: Io = processIo): Command {
       return app.adapters[id]!.testConnection(AbortSignal.timeout(30_000));
     }
     const adapter = app.adapters[id]!;
+    const account = app.repos.accounts.active(id);
     const result = await adapter.testConnection(AbortSignal.timeout(30_000));
-    app.repos.providers.update(id, { lastTestAt: new Date().toISOString(), lastTestResult: result.ok ? 'ok' : (result.errorCode ?? 'failed') });
+    if (account) app.repos.accounts.update(account.id, { lastTestAt: new Date().toISOString(), lastTestResult: result.ok ? 'ok' : (result.errorCode ?? 'failed') });
     return result;
   };
 
@@ -353,8 +354,7 @@ export function buildProgram(io: Io = processIo): Command {
       if (!key || /\s/.test(key) || key.length < 20) throw new CliError('That does not look like an API key (empty, too short or contains spaces).');
       await withApp(cmd, async (app) => {
         io.err('Note: calls made with this key are billed to your provider account. A ChatGPT/Claude subscription is not API credit.');
-        await app.credentials.set(pid, key);
-        app.repos.providers.update(pid, { credentialRef: credentialRef(pid), maskedKey: maskSecret(key) });
+        await app.accounts.setKey(pid, key);
         io.out(`Saved ${pid} key ${maskSecret(key)} in the OS credential store.`);
         if (opts.test) {
           const r = await runTest(app, pid);
@@ -371,9 +371,10 @@ export function buildProgram(io: Io = processIo): Command {
       const pid = parseApiKeyProvider(id);
       await confirmOrFail(io, opts.yes, `Delete the ${pid} API key from the OS credential store?`);
       await withApp(cmd, async (app) => {
-        await app.credentials.delete(pid);
-        app.repos.providers.update(pid, { credentialRef: null, maskedKey: null, lastTestResult: null, lastTestAt: null });
+        await app.accounts.removeActiveKey(pid);
         io.out(`Removed the ${pid} API key.`);
+        const left = app.repos.accounts.list(pid).length;
+        if (left) io.out(`${left} other saved ${pid} key(s) remain; choose one in the ModelBridge app to keep using ${pid}.`);
       });
     });
 

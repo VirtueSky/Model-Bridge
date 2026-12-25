@@ -46,7 +46,14 @@ export interface CliProfile {
   /** Command that reports login state without spending quota. */
   authStatusArgs: readonly string[];
   parseAuthStatus(r: { code: number; stdout: string; stderr: string }): CliAuthStatus;
+  /** Who is logged in, from the same output; null when the CLI does not say. */
+  parseIdentity?(r: { stdout: string }): string | null;
   login: CliLoginCommand;
+  logoutArgs: readonly string[];
+  /** Env var that points the CLI at another config folder, which holds its own login. */
+  configDirEnv: string;
+  /** Env vars that would override that folder's login. */
+  loginOverrideEnv: readonly (string | RegExp)[];
   /** Argv for a run. The prompt is never part of argv: it is written to stdin. */
   buildArgs(inv: CliInvocation): string[];
   /** Parses the full stdout of a finished run. Throws if it is not the expected format. */

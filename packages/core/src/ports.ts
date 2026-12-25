@@ -6,6 +6,7 @@ import type {
   ModelDefault,
   ModelRecord,
   NormalizedUsage,
+  ProviderAccountRecord,
   ProviderId,
   ProviderRecord,
   RequestRecord,
@@ -26,6 +27,21 @@ export interface ProviderRepo {
   get(id: ProviderId): ProviderRecord;
   list(): ProviderRecord[];
   update(id: ProviderId, patch: Partial<Omit<ProviderRecord, 'id'>>): ProviderRecord;
+}
+
+export interface ProviderAccountRepo {
+  list(providerId: ProviderId): ProviderAccountRecord[];
+  get(id: string): ProviderAccountRecord | null;
+  active(providerId: ProviderId): ProviderAccountRecord | null;
+  insert(input: { id: string; providerId: ProviderId; label: string; isDefault: boolean; maskedKey: string | null }): ProviderAccountRecord;
+  /** Updates the account and, when it is the active one, the provider row. No-op if it was removed. */
+  update(
+    id: string,
+    patch: Partial<Pick<ProviderAccountRecord, 'label' | 'maskedKey' | 'authStatus' | 'identity' | 'lastTestAt' | 'lastTestResult'>>,
+  ): void;
+  activate(id: string): void;
+  /** Removing the active account leaves the provider without one; never picks another. */
+  remove(id: string): void;
 }
 
 export interface ModelRepo {
@@ -105,10 +121,11 @@ export interface WorkspaceRepo {
 }
 
 export interface CredentialStore {
-  get(providerId: ProviderId): Promise<string | null>;
+  /** Without `accountId`: the provider's original (default) key slot. */
+  get(providerId: ProviderId, accountId?: string): Promise<string | null>;
   /** Throws if the OS secure store is unavailable; never falls back to disk. */
-  set(providerId: ProviderId, secret: string): Promise<void>;
-  delete(providerId: ProviderId): Promise<void>;
+  set(providerId: ProviderId, secret: string, accountId?: string): Promise<void>;
+  delete(providerId: ProviderId, accountId?: string): Promise<void>;
 }
 
 export interface StoredArtifactFile {

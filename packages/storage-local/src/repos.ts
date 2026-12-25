@@ -23,6 +23,7 @@ import {
   type ToolName,
   type UsageDailyRow,
 } from '@modelbridge/core';
+import { SqliteProviderAccountRepo } from './accounts.js';
 import { SqliteWorkspaceRepo, type WorkspacePathRules } from './workspaces.js';
 import { all, bool, get, numOrNull, run, str, strOrNull, transaction, type Db, type Row } from './db.js';
 
@@ -510,6 +511,7 @@ export class SqliteArtifactRepo implements ArtifactRepo {
 export interface Repos {
   settings: SqliteSettingsRepo;
   providers: SqliteProviderRepo;
+  accounts: SqliteProviderAccountRepo;
   models: SqliteModelRepo;
   clients: SqliteClientRepo;
   requests: SqliteRequestRepo;
@@ -521,6 +523,7 @@ export function createRepos(db: Db, opts: WorkspacePathRules = {}): Repos {
   return {
     settings: new SqliteSettingsRepo(db),
     providers: new SqliteProviderRepo(db),
+    accounts: new SqliteProviderAccountRepo(db),
     models: new SqliteModelRepo(db),
     clients: new SqliteClientRepo(db),
     requests: new SqliteRequestRepo(db),

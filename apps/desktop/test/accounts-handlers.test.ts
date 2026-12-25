@@ -1,5 +1,5 @@
 // IPC handlers for CLI account providers and workspaces (add-cli-account-providers 8.1).
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -123,6 +123,67 @@ describe('CLI account providers (8.1)', () => {
   });
 });
 
+describe('multiple accounts', () => {
+  interface Account { id: string; label: string; active: boolean; authStatus: string; identity: string | null }
+  const accounts = async () => (await ok<{ accounts: Account[] }[]>('cli:list'))[0]!.accounts;
+  const claude = { providerId: 'claude-cli' };
+
+  it('adds a separate login, logs in to its own folder, switches and removes it', async () => {
+    await ok('cli:check');
+    const work = await ok<Account>('accounts:add', { ...claude, label: 'Work' });
+    expect(work).toMatchObject({ label: 'Work', active: false });
+    expect(await call('accounts:add', { ...claude, label: 'work' })).toMatchObject({ ok: false });
+    expect(await call('accounts:add', { ...claude, label: 'x', key: 'sk-ant-abcdefgh' })).toMatchObject({ ok: false });
+
+    await ok('cli:openLogin', { ...claude, accountId: work.id });
+    const home = path.join(dir, 'data', 'cli-accounts', 'claude-cli', work.id);
+    expect(existsSync(home)).toBe(true);
+    if (process.platform !== 'linux')
+      expect(JSON.stringify(launched[0])).toContain(process.platform === 'win32' ? JSON.stringify(home) : home);
+    writeFileSync(path.join(home, 'fake-login'), 'work@example.com');
+    await ok('cli:check', claude);
+    await ok('accounts:activate', { ...claude, accountId: work.id });
+    await ok('accounts:rename', { ...claude, accountId: work.id, label: 'Company' });
+    expect(await accounts()).toMatchObject([
+      { id: 'default-claude-cli', active: false, authStatus: 'logged_in' },
+      { id: work.id, label: 'Company', active: true, authStatus: 'logged_in', identity: 'work@example.com' },
+    ]);
+
+    // Not the one in use, never the CLI's own login, and never through another provider.
+    expect(await call('accounts:remove', { ...claude, accountId: work.id })).toMatchObject({ ok: false });
+    expect(await call('accounts:remove', { ...claude, accountId: 'default-claude-cli' })).toMatchObject({ ok: false });
+    expect(await call('accounts:activate', { providerId: 'codex-cli', accountId: work.id })).toMatchObject({ ok: false });
+    expect(await call('accounts:remove', { ...claude, accountId: '../../x' })).toMatchObject({ ok: false, error: { code: 'INVALID_INPUT' } });
+    await ok('accounts:activate', { ...claude, accountId: 'default-claude-cli' });
+    await ok('accounts:remove', { ...claude, accountId: work.id });
+    expect(existsSync(home)).toBe(false);
+    expect(await accounts()).toMatchObject([{ id: 'default-claude-cli', active: true, authStatus: 'logged_in' }]);
+  });
+
+  it('switches API keys without re-entering them and never falls back to another key', async () => {
+    const api = { providerId: 'anthropic' as const };
+    const K1 = 'sk-ant-first-key-000001';
+    const K2 = 'sk-ant-second-key-00002';
+    const first = await ok<Account>('accounts:add', { ...api, label: 'Personal', key: K1 });
+    const second = await ok<Account>('accounts:add', { ...api, label: 'Work', key: K2 });
+    expect([first.active, second.active]).toEqual([true, false]);
+    expect(JSON.stringify([first, second])).not.toContain('key-00');
+    expect(await s.ctx.accounts.activeKey('anthropic')).toBe(K1);
+    await ok('accounts:activate', { ...api, accountId: second.id });
+    expect(await s.ctx.accounts.activeKey('anthropic')).toBe(K2);
+    expect(s.ctx.repos.providers.get('anthropic').credentialRef).toBe(`provider:anthropic:${second.id}`);
+
+    // Removing the active key leaves none in use, although another one is stored.
+    await s.ctx.accounts.removeActiveKey('anthropic');
+    expect(await s.ctx.accounts.activeKey('anthropic')).toBeNull();
+    expect(s.ctx.repos.providers.get('anthropic').credentialRef).toBeNull();
+    await ok('accounts:activate', { ...api, accountId: first.id });
+    expect(await s.ctx.accounts.activeKey('anthropic')).toBe(K1);
+    expect(await s.ctx.credentials.get('anthropic', second.id)).toBeNull();
+    expect(await call('accounts:add', { ...api, label: 'No key' })).toMatchObject({ ok: false });
+  });
+});
+
 describe('login terminal command (D10)', () => {
   it('builds fixed commands per platform and refuses unsafe input', () => {
     const win = loginTerminalCommand('win32', 'C:\\Program Files\\Claude\\claude.exe', ['auth', 'login']);
@@ -134,6 +195,9 @@ describe('login terminal command (D10)', () => {
     const mac = loginTerminalCommand('darwin', "/Users/a b/it's/codex", ['login']);
     expect(mac.file).toBe('/usr/bin/osascript');
     expect(mac.args[1]).toBe(`tell application "Terminal" to do script "'/Users/a b/it'\\\\''s/codex' login"`);
+    const env = { CLAUDE_CONFIG_DIR: "/data/it's/a" };
+    expect(loginTerminalCommand('win32', 'C:\\claude.exe', ['login'], env)).toMatchObject({ env, args: ['/d', '/c', 'start "" cmd /k "C:\\claude.exe" login'] });
+    expect(loginTerminalCommand('darwin', '/x/claude', ['login'], env).args[1]).toContain(`CLAUDE_CONFIG_DIR='/data/it'\\\\''s/a' '/x/claude' login`);
     expect(() => loginTerminalCommand('win32', 'C:\\a&calc\\claude.exe', ['login'])).toThrow();
     expect(() => loginTerminalCommand('win32', 'claude.exe', ['login'])).toThrow();
     expect(() => loginTerminalCommand('darwin', '/x/claude', ['login; rm -rf ~'])).toThrow();

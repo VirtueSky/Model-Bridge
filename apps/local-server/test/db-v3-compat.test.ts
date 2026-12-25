@@ -71,7 +71,7 @@ describe('schema v3 migration', () => {
   it('upgrades a v2 database with data without losing anything', () => {
     const { clientId } = seedV2();
     const db = openDatabase(dataPaths(dir).db);
-    expect(currentVersion(db)).toBe(3);
+    expect(currentVersion(db)).toBe(MIGRATIONS.at(-1)!.version);
     const repos = createRepos(db);
     expect(repos.settings.get().port).toBe(17998);
     expect(repos.providers.get('anthropic')).toMatchObject({ maskedKey: 'sk-ant-…ABCD', authStatus: 'unknown' });
@@ -87,7 +87,7 @@ describe('schema v3 migration', () => {
     seedV2();
     openDatabase(dataPaths(dir).db).close(); // v3
     const db = openDatabase(dataPaths(dir).db, { migrations: UP_TO_V2 });
-    expect(currentVersion(db)).toBe(3);
+    expect(currentVersion(db)).toBe(MIGRATIONS.at(-1)!.version);
     const repos = createRepos(db);
     new ClientService(repos.clients, ulidIds, { now: () => new Date() }).create('old-app-client', []);
     repos.providers.update('openai', { maskedKey: 'sk-…1234', credentialRef: 'provider:openai' });
@@ -96,5 +96,17 @@ describe('schema v3 migration', () => {
     const o = io();
     expect(await main(['node', 'modelbridge', '--data-dir', dir, 'client', 'list'], o)).toBe(0);
     expect(o.lines.join('\n')).toContain('old-app-client');
+  });
+
+  it('v4: adopts the existing key and CLI logins as the active accounts, once', () => {
+    seedV2();
+    for (let i = 0; i < 2; i++) {
+      const db = openDatabase(dataPaths(dir).db);
+      const { accounts } = createRepos(db);
+      expect(accounts.list('anthropic')).toMatchObject([{ id: 'default-anthropic', isDefault: true, active: true, maskedKey: 'sk-ant-…ABCD' }]);
+      expect(accounts.list('claude-cli')).toMatchObject([{ id: 'default-claude-cli', isDefault: true, active: true }]);
+      expect(accounts.list('openai')).toEqual([]);
+      db.close();
+    }
   });
 });

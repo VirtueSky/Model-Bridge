@@ -9,6 +9,7 @@ import {
   useConfirm,
   useErrorMessage,
 } from '@/components/common';
+import { AccountSwitcher } from '@/components/account-switcher';
 import { AccountCard, SubscriptionNotice } from '@/components/accounts';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -206,6 +207,13 @@ function ProviderCard({ p }: { p: ProviderView }) {
           </ExternalLink>
         </div>
         {test.data && <TestResult provider={p} result={test.data} />}
+        {p.accounts.length > 0 && (
+          <AccountSwitcher
+            providerId={p.id}
+            accounts={p.accounts}
+            onSwitched={() => test.mutate({ providerId: p.id })}
+          />
+        )}
       </CardContent>
     </Card>
   );

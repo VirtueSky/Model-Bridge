@@ -8,9 +8,9 @@ import {
   PROVIDER_IDS,
   TOOL_DEFINITIONS,
   TOOL_NAMES,
-  maskSecret,
   type ClientRecord,
   type ModelRecord,
+  type ProviderAccountRecord,
   type ProviderId,
   type ProviderRecord,
   type RequestRecord,
@@ -18,9 +18,8 @@ import {
   type ToolName,
 } from '@modelbridge/core';
 import { SETTINGS, SettingError, connectionGuide } from '@modelbridge/local-server';
-import { credentialRef } from '@modelbridge/storage-local';
 import { PROVIDER_LINKS, isCliProvider } from '../../shared/domain.js';
-import type { ClientView, EditableSettings, ModelView, ProviderView, RequestView } from '../../shared/ipc.js';
+import type { AccountView, ClientView, EditableSettings, ModelView, ProviderView, RequestView } from '../../shared/ipc.js';
 import { UserFacingError, type Handlers } from '../ipc/router.js';
 import type { Services } from '../services.js';
 import { localDay, summarize } from '../usage/aggregate.js';
@@ -28,7 +27,17 @@ import { localDay, summarize } from '../usage/aggregate.js';
 export const ARTIFACT_SCHEME = 'mb-artifact';
 export const artifactUrl = (id: string) => `${ARTIFACT_SCHEME}://artifact/${encodeURIComponent(id)}`;
 
-export function providerView(p: ProviderRecord): ProviderView {
+export const accountView = (a: ProviderAccountRecord): AccountView => ({
+  id: a.id,
+  label: a.label,
+  isDefault: a.isDefault,
+  active: a.active,
+  maskedKey: a.maskedKey,
+  authStatus: a.authStatus,
+  identity: a.identity,
+});
+
+export function providerView(p: ProviderRecord, accounts: ProviderAccountRecord[]): ProviderView {
   return {
     id: p.id,
     enabled: p.enabled,
@@ -36,6 +45,7 @@ export function providerView(p: ProviderRecord): ProviderView {
     maskedKey: p.maskedKey,
     lastTestAt: p.lastTestAt,
     lastTestResult: p.lastTestResult,
+    accounts: accounts.map(accountView),
     ...PROVIDER_LINKS[p.id],
   };
 }
@@ -165,6 +175,11 @@ export function createDataHandlers(s: Services): Handlers {
   const { ctx } = s;
   const clientNames = () => new Map(ctx.clients.list().map((c) => [c.id, c.name]));
 
+  const viewProvider = (id: ProviderId) => {
+    const accounts = ctx.accounts.list(id);
+    return providerView(ctx.repos.providers.get(id), accounts);
+  };
+
   const listTools = () => {
     const disabled = new Set(ctx.repos.settings.get().disabledTools);
     return TOOL_NAMES.map((name) => ({
@@ -179,43 +194,35 @@ export function createDataHandlers(s: Services): Handlers {
   const testProvider = async (id: ProviderId) => {
     const adapter = ctx.adapters[id];
     if (!adapter) throw new UserFacingError('MODEL_UNAVAILABLE', `Provider ${id} is not available.`);
+    // The result belongs to the account tested, even if the user switches meanwhile.
+    const account = ctx.repos.accounts.active(id);
     const result = await adapter.testConnection(AbortSignal.timeout(30_000));
-    ctx.repos.providers.update(id, {
-      lastTestAt: new Date().toISOString(),
-      lastTestResult: result.ok ? 'ok' : (result.errorCode ?? 'failed'),
-    });
+    if (account)
+      ctx.repos.accounts.update(account.id, {
+        lastTestAt: new Date().toISOString(),
+        lastTestResult: result.ok ? 'ok' : (result.errorCode ?? 'failed'),
+      });
     return result;
   };
 
   return {
     // CLI account providers have their own cards (cli:* channels); this list is the API-key section.
-    'providers:list': () => ctx.repos.providers.list().filter((p) => !isCliProvider(p.id)).map(providerView),
+    'providers:list': () => ctx.repos.providers.list().filter((p) => !isCliProvider(p.id)).map((p) => viewProvider(p.id)),
     'providers:setKey': async ({ providerId, key }) => {
       if (isCliProvider(providerId)) throw new ModelBridgeError('INVALID_INPUT', `${providerId} uses a CLI login and has no API key.`);
-      await ctx.credentials.set(providerId, key);
-      return providerView(
-        ctx.repos.providers.update(providerId, {
-          credentialRef: credentialRef(providerId),
-          maskedKey: maskSecret(key),
-          lastTestAt: null,
-          lastTestResult: null,
-        }),
-      );
+      await ctx.accounts.setKey(providerId, key);
+      return viewProvider(providerId);
     },
     'providers:removeKey': async ({ providerId }) => {
-      await ctx.credentials.delete(providerId);
-      return providerView(
-        ctx.repos.providers.update(providerId, {
-          credentialRef: null,
-          maskedKey: null,
-          lastTestAt: null,
-          lastTestResult: null,
-        }),
-      );
+      if (isCliProvider(providerId)) throw new ModelBridgeError('INVALID_INPUT', `${providerId} uses a CLI login and has no API key.`);
+      await ctx.accounts.removeActiveKey(providerId);
+      return viewProvider(providerId);
     },
     'providers:test': ({ providerId }) => testProvider(providerId),
-    'providers:setEnabled': ({ providerId, enabled }) =>
-      providerView(ctx.repos.providers.update(providerId, { enabled })),
+    'providers:setEnabled': ({ providerId, enabled }) => {
+      ctx.repos.providers.update(providerId, { enabled });
+      return viewProvider(providerId);
+    },
 
     'models:list': () => ({
       models: ctx.registry.list().map(modelView),

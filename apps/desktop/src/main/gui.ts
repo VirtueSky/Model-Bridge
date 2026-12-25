@@ -313,6 +313,7 @@ export async function startGui(): Promise<void> {
             detached: true,
             stdio: 'ignore',
             windowsHide: false,
+            ...(cmd.env ? { env: { ...process.env, ...cmd.env } } : {}),
             ...(cmd.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
           });
           child.once('error', reject);

@@ -28,7 +28,18 @@ export const claudeProfile: CliProfile = {
     }
     return code === 0 ? 'unknown' : 'unknown';
   },
+  parseIdentity({ stdout }) {
+    try {
+      const j = JSON.parse(stdout) as { loggedIn?: unknown; email?: unknown };
+      return j.loggedIn === true && typeof j.email === 'string' ? j.email.slice(0, 200) : null;
+    } catch {
+      return null;
+    }
+  },
   login: { args: ['auth', 'login'], display: 'claude auth login' },
+  logoutArgs: ['auth', 'logout'],
+  configDirEnv: 'CLAUDE_CONFIG_DIR',
+  loginOverrideEnv: [/^CLAUDE_CODE_OAUTH_/],
   buildArgs(inv) {
     const args = [
       '-p',

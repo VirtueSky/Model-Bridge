@@ -113,6 +113,28 @@ export interface ProviderRecord {
   authCheckedAt?: string | null;
 }
 
+/**
+ * One saved login of a provider: an API key, or a separate CLI login session.
+ * A provider uses exactly one (the active one); its state is mirrored into
+ * `ProviderRecord`, so routing never needs to know about accounts.
+ */
+export interface ProviderAccountRecord {
+  id: string;
+  providerId: ProviderId;
+  /** Chosen by the user; empty for accounts created without a name. */
+  label: string;
+  /** Uses the provider's original key slot, or the CLI's own default login. */
+  isDefault: boolean;
+  active: boolean;
+  maskedKey: string | null;
+  authStatus: CliAuthStatus;
+  /** CLI accounts: who is logged in, when the CLI reports it. */
+  identity: string | null;
+  lastTestAt: string | null;
+  lastTestResult: string | null;
+  createdAt: string;
+}
+
 export type CliAuthStatus = 'logged_in' | 'logged_out' | 'unknown';
 
 /** Access mode of a delegated agent run. */

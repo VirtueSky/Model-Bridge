@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { aggregateUsageBySource, type ToolName } from '@modelbridge/core';
+import { createAppContext } from '../src/context.js';
 import { startServer, type RunningServer } from '../src/server.js';
 import { capturingLogger, connect, parseToolError } from './helpers.js';
 
@@ -60,7 +61,7 @@ const calls = () =>
     ? readFileSync(log, 'utf8')
         .trim()
         .split('\n')
-        .map((l) => JSON.parse(l) as { run?: boolean; name: string; pid: number; argv: string[]; cwd: string })
+        .map((l) => JSON.parse(l) as { run?: boolean; name: string; pid: number; argv: string[]; cwd: string; configDir: string; envKeys: string[] })
         .filter((c) => c.run)
     : [];
 
@@ -193,5 +194,45 @@ describe('CLI providers end-to-end', () => {
     await waitFor(() => app.repos.requests.list({ state: 'cancelled' }).length === 1);
     await waitFor(() => !alive(pid));
     await c.close();
+  });
+});
+
+describe('switching CLI accounts', () => {
+  it('runs with the active account only, keeps every login, and a failed login marks the account that ran', async () => {
+    cliEnv.CLAUDE_CODE_OAUTH_TOKEN = 'inherited-token';
+    cliEnv.CLAUDE_CONFIG_DIR = path.join(dir, 'own-config');
+    const app = createAppContext({ dataDir: path.join(dir, 'data'), adapters: {}, cliEnv });
+    try {
+      const ask = () => app.adapters['claude-cli']!.text!.generateText({ model: 'default', prompt: 'hi' }, new AbortController().signal);
+      const work = await app.accounts.add('claude-cli', { label: 'Work' });
+      expect(work.active).toBe(false);
+      await app.refreshCliStatus('claude-cli');
+      const { configDir } = app.accounts.cliSession('claude-cli', work.id);
+      expect(app.repos.accounts.get(work.id)).toMatchObject({ authStatus: 'logged_out', identity: null });
+      expect(app.repos.providers.get('claude-cli').authStatus).toBe('logged_in');
+
+      writeFileSync(path.join(configDir!, 'fake-login'), 'work@example.com');
+      await app.refreshCliStatus('claude-cli');
+      expect(app.repos.accounts.get(work.id)).toMatchObject({ authStatus: 'logged_in', identity: 'work@example.com' });
+
+      await ask();
+      app.accounts.activate('claude-cli', work.id);
+      await ask();
+      app.accounts.activate('claude-cli', 'default-claude-cli');
+      await ask();
+      const runs = calls();
+      expect(runs.map((c) => c.configDir)).toEqual([cliEnv.CLAUDE_CONFIG_DIR, configDir, cliEnv.CLAUDE_CONFIG_DIR]);
+      expect(runs.map((c) => c.envKeys.includes('CLAUDE_CODE_OAUTH_TOKEN'))).toEqual([true, false, true]);
+
+      // Switch while a run is in flight: its auth failure belongs to the account it started with.
+      cliEnv.FAKE_CLI_BEHAVIOR = 'auth';
+      const running = ask();
+      app.accounts.activate('claude-cli', work.id);
+      await expect(running).rejects.toMatchObject({ code: 'PROVIDER_AUTH_FAILED' });
+      expect(app.repos.accounts.get('default-claude-cli')!.authStatus).toBe('logged_out');
+      expect(app.repos.providers.get('claude-cli').authStatus).toBe('logged_in');
+    } finally {
+      app.close();
+    }
   });
 });

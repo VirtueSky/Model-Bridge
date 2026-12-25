@@ -11,6 +11,7 @@ const provider = {
   maskedKey: 'sk-…1234',
   lastTestAt: null,
   lastTestResult: null,
+  accounts: [],
   keysUrl: 'https://platform.openai.com/api-keys',
   billingUrl: 'https://platform.openai.com/usage',
 };

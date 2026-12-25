@@ -19,6 +19,7 @@ import {
   type TextResult,
 } from '@modelbridge/core';
 import {
+  CHILD_ENV_DENYLIST,
   codexFromNpmShim,
   filterEnv,
   findExecutable,
@@ -39,13 +40,23 @@ export interface CliStatus {
   /** null when the version is unknown. */
   versionSupported: boolean | null;
   authStatus: CliAuthStatus;
+  identity: string | null;
+}
+
+/** Login session a CLI process runs with. */
+export interface CliSession {
+  accountId: string;
+  /** Config folder holding this login; null = the CLI's own default. */
+  configDir: string | null;
 }
 
 export interface CliAdapterDeps {
   /** Executable path chosen by the user (stored in the DB); overrides env var and PATH. */
   getConfiguredPath?: () => string | null;
   /** Called when a run reports that the CLI is not logged in (to refresh the stored status). */
-  onAuthFailed?: () => void;
+  onAuthFailed?: (session: CliSession | null) => void;
+  /** Active account; read once at the start of every run, so switching never affects a running one. */
+  getSession?: () => CliSession | null;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   home?: string;
@@ -60,8 +71,10 @@ export interface CliProviderAdapter extends ProviderAdapter {
   readonly profile: CliProfile;
   /** Executable that would be used now (configured path, env var, then PATH). */
   resolveExecutable(): string | null;
-  /** Detection + version + login state. Never calls a model. */
-  checkStatus(signal?: AbortSignal): Promise<CliStatus>;
+  /** Detection + version + login state (default: the active account). Never calls a model. */
+  checkStatus(signal?: AbortSignal, session?: CliSession): Promise<CliStatus>;
+  /** Logs out one separate session, best effort. Refuses the CLI's own default login. */
+  logout(session: CliSession): Promise<void>;
 }
 
 const STATUS_TIMEOUT_MS = 20_000;
@@ -95,13 +108,23 @@ export function createCliAdapter(profile: CliProfile, deps: CliAdapterDeps = {})
       `${name} CLI was not found. Ask the user to install it (${profile.installUrl}) or set its path with \`modelbridge provider set-path ${profile.id} <path>\`.`,
     );
 
-  const childEnv = () => filterEnv(env, { MODELBRIDGE_CHILD: '1' }, undefined, platform);
+  const activeSession = () => deps.getSession?.() ?? null;
 
-  const toError = (message: string): ModelBridgeError => {
+  const childEnv = (session: CliSession | null) =>
+    session?.configDir
+      ? filterEnv(
+          env,
+          { MODELBRIDGE_CHILD: '1', [profile.configDirEnv]: session.configDir },
+          [...CHILD_ENV_DENYLIST, ...profile.loginOverrideEnv, profile.configDirEnv],
+          platform,
+        )
+      : filterEnv(env, { MODELBRIDGE_CHILD: '1' }, undefined, platform);
+
+  const toError = (message: string, session: CliSession | null): ModelBridgeError => {
     const code = profile.classifyError(message);
     const detail = clean(message);
     if (code === 'PROVIDER_AUTH_FAILED') {
-      deps.onAuthFailed?.();
+      deps.onAuthFailed?.(session);
       return new ModelBridgeError(
         code,
         `${name} is not logged in or the session expired. Ask the user to run \`${profile.login.display}\` (or use "Log in" in the ModelBridge app). Detail: ${detail}`,
@@ -118,9 +141,10 @@ export function createCliAdapter(profile: CliProfile, deps: CliAdapterDeps = {})
   async function execute(mode: AgentMode, model: string, cwd: string, input: string, signal: AbortSignal): Promise<CliParsed> {
     const exe = resolveExecutable();
     if (!exe) throw notInstalled();
+    const session = activeSession();
     const r = await stream(exe, profile.buildArgs({ mode, model, cwd }), {
       cwd,
-      env: childEnv(),
+      env: childEnv(session),
       stdin: input,
       signal,
     });
@@ -137,10 +161,10 @@ export function createCliAdapter(profile: CliProfile, deps: CliAdapterDeps = {})
     } catch {
       parsed = null;
     }
-    if (parsed?.error) throw toError(parsed.error);
+    if (parsed?.error) throw toError(parsed.error, session);
     if (r.code !== 0) {
       const msg = r.stderr.trim() || r.stdout.trim() || `exit code ${r.code}`;
-      const err = toError(msg);
+      const err = toError(msg, session);
       if (err.code === 'INTERNAL_ERROR') {
         throw new ModelBridgeError('INTERNAL_ERROR', `${name} exited with code ${r.code}. Detail: ${clean(msg)}`);
       }
@@ -161,20 +185,27 @@ export function createCliAdapter(profile: CliProfile, deps: CliAdapterDeps = {})
     profile,
     resolveExecutable,
 
-    async checkStatus(signal?: AbortSignal): Promise<CliStatus> {
+    async checkStatus(signal?: AbortSignal, session: CliSession | null = activeSession()): Promise<CliStatus> {
       const exe = resolveExecutable();
-      if (!exe) return { installed: false, executablePath: null, version: null, versionSupported: null, authStatus: 'unknown' };
+      if (!exe) return { installed: false, executablePath: null, version: null, versionSupported: null, authStatus: 'unknown', identity: null };
       if (signal?.aborted) throw new ProviderError({ provider: profile.id, kind: 'abort', message: 'aborted' });
-      const v = await run(exe, [...profile.versionArgs], { timeoutMs: STATUS_TIMEOUT_MS, env: childEnv() });
+      const v = await run(exe, [...profile.versionArgs], { timeoutMs: STATUS_TIMEOUT_MS, env: childEnv(session) });
       const version = profile.parseVersion(v.stdout);
-      const a = await run(exe, [...profile.authStatusArgs], { timeoutMs: STATUS_TIMEOUT_MS, env: childEnv() });
+      const a = await run(exe, [...profile.authStatusArgs], { timeoutMs: STATUS_TIMEOUT_MS, env: childEnv(session) });
       return {
         installed: true,
         executablePath: exe,
         version,
         versionSupported: version ? inVerifiedRange(version, profile.versionRange) : null,
         authStatus: profile.parseAuthStatus(a),
+        identity: profile.parseIdentity?.(a) ?? null,
       };
+    },
+
+    async logout(session): Promise<void> {
+      if (!session.configDir) throw new Error('refusing to log out the default CLI login');
+      const exe = resolveExecutable();
+      if (exe) await run(exe, [...profile.logoutArgs], { timeoutMs: STATUS_TIMEOUT_MS, env: childEnv(session) });
     },
 
     async testConnection(signal): Promise<ConnectionResult> {

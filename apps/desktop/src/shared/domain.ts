@@ -45,7 +45,7 @@ export const PROVIDER_SUPPORTED_CAPABILITIES: Record<ProviderId, readonly Capabi
 
 /** Providers that use a logged-in CLI session instead of an API key. */
 export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli'] as const satisfies readonly ProviderId[];
-export const isCliProvider = (id: string): boolean => (CLI_PROVIDER_IDS as readonly string[]).includes(id);
+export const isCliProvider = (id: string): id is (typeof CLI_PROVIDER_IDS)[number] => (CLI_PROVIDER_IDS as readonly string[]).includes(id);
 
 export const PROVIDER_LINKS: Record<ProviderId, { keysUrl: string; billingUrl: string }> = {
   openai: {

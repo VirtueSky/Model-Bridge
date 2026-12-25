@@ -22,6 +22,7 @@ Người dùng đã trả tiền gói Claude Pro/Max hoặc ChatGPT Plus/Pro th�
    - `ask`: cwd là thư mục tạm rỗng (xóa sau khi chạy), không có tool.
    - `delegate-read`: cwd là workspace, chỉ tool đọc.
    - `delegate-write`: cwd là workspace (chỉ khi workspace đã bật ghi), tool đọc + sửa file, không có shell.
+10. **Nhiều tài khoản**: tài khoản mặc định dùng cấu hình sẵn có của CLI. Mỗi tài khoản thêm vào chạy với `CLAUDE_CONFIG_DIR` / `CODEX_HOME` trỏ tới thư mục riêng, nên các phiên đăng nhập tồn tại song song. Đã chạy thật trên Windows (chỉ lệnh trạng thái): thư mục mới báo chưa đăng nhập, phiên mặc định không đổi. Đăng nhập thật hai tài khoản và hành vi Keychain trên macOS **chưa** kiểm chứng.
 
 ## Claude Code
 

@@ -50,13 +50,18 @@ if (name === 'codex') {
 const behavior = process.env.FAKE_CLI_BEHAVIOR || 'ok';
 // FAKE_CLI_AUTH_FILE: when the file exists its content overrides FAKE_CLI_AUTH (lets a test "log in" mid-run).
 const authFromFile = (() => { try { return process.env.FAKE_CLI_AUTH_FILE ? fs.readFileSync(process.env.FAKE_CLI_AUTH_FILE, 'utf8').trim() : ''; } catch { return ''; } })();
-const loggedIn = (authFromFile || process.env.FAKE_CLI_AUTH || 'logged_in') === 'logged_in';
-const record = (extra) => logLine({ name, run: true, pid: process.pid, argv, cwd: process.cwd(), envKeys: Object.keys(process.env), child: process.env.MODELBRIDGE_CHILD || null, ...extra });
+// A ModelBridge account folder (…/cli-accounts/…) has its own login: the file fake-login, holding the email.
+const configDir = (name === 'claude' ? process.env.CLAUDE_CONFIG_DIR : process.env.CODEX_HOME) || '';
+const ownLogin = configDir.includes('cli-accounts') ? path.join(configDir, 'fake-login') : null;
+const email = ownLogin && fs.existsSync(ownLogin) ? fs.readFileSync(ownLogin, 'utf8').trim() : undefined;
+const loggedIn = ownLogin ? Boolean(email) : (authFromFile || process.env.FAKE_CLI_AUTH || 'logged_in') === 'logged_in';
+const record = (extra) => logLine({ name, run: true, pid: process.pid, argv, cwd: process.cwd(), configDir, envKeys: Object.keys(process.env), child: process.env.MODELBRIDGE_CHILD || null, ...extra });
 // Synchronous on purpose: in preload mode (Windows) node would otherwise go on to run argv as a script.
 const readStdin = (cb) => { let d; try { d = fs.readFileSync(0, 'utf8'); } catch { d = ''; } cb(d); };
 if (argv[0] === '--version') { out(name === 'claude' ? '2.1.292 (Claude Code)' : 'codex-cli 0.171.0'); process.exit(0); }
-if (name === 'claude' && has('auth', 'status')) { out(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none' })); process.exit(loggedIn ? 0 : 1); }
+if (name === 'claude' && has('auth', 'status')) { out(JSON.stringify({ loggedIn, authMethod: loggedIn ? 'claude.ai' : 'none', email })); process.exit(loggedIn ? 0 : 1); }
 if (name === 'codex' && has('login', 'status')) { if (loggedIn) { out('Logged in using ChatGPT'); process.exit(0); } process.stderr.write('Not logged in\n'); process.exit(1); }
+if ((name === 'claude' && has('auth', 'logout')) || (name === 'codex' && argv[0] === 'logout')) { logLine({ name, logout: true, configDir }); if (ownLogin) fs.rmSync(ownLogin, { force: true }); process.exit(0); }
 const isRun = (name === 'claude' && argv.includes('-p')) || (name === 'codex' && argv[0] === 'exec');
 if (isRun) {
   readStdin((stdin) => {

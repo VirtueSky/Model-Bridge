@@ -26,10 +26,12 @@ import {
   type CliStatus,
   type FetchLike,
 } from '@modelbridge/providers';
+import { AccountService } from './accounts.js';
 import {
   FsArtifactFileStore,
   KeyringCredentialStore,
   createRepos,
+  credentialRef,
   dataPaths,
   openDatabase,
   resolveDataDir,
@@ -54,36 +56,36 @@ export const systemClock: Clock = { now: () => new Date() };
  * Every loaded key is registered with the redactor.
  */
 export class CachedCredentialStore implements CredentialStore {
-  private readonly cache = new Map<ProviderId, { value: string | null; at: number }>();
+  private readonly cache = new Map<string, { value: string | null; at: number }>();
 
   constructor(
     private readonly inner: CredentialStore,
     private readonly ttlMs = 30_000,
   ) {}
 
-  async get(providerId: ProviderId): Promise<string | null> {
-    const hit = this.cache.get(providerId);
+  async get(providerId: ProviderId, accountId?: string): Promise<string | null> {
+    const ref = credentialRef(providerId, accountId);
+    const hit = this.cache.get(ref);
     if (hit && Date.now() - hit.at < this.ttlMs) return hit.value;
-    const value = await this.inner.get(providerId);
+    const value = await this.inner.get(providerId, accountId);
     redactor.addSecret(value);
-    this.cache.set(providerId, { value, at: Date.now() });
+    this.cache.set(ref, { value, at: Date.now() });
     return value;
   }
 
-  async set(providerId: ProviderId, secret: string): Promise<void> {
+  async set(providerId: ProviderId, secret: string, accountId?: string): Promise<void> {
     redactor.addSecret(secret);
-    await this.inner.set(providerId, secret);
-    this.cache.delete(providerId);
+    await this.inner.set(providerId, secret, accountId);
+    this.cache.delete(credentialRef(providerId, accountId));
   }
 
-  async delete(providerId: ProviderId): Promise<void> {
-    await this.inner.delete(providerId);
-    this.cache.delete(providerId);
+  async delete(providerId: ProviderId, accountId?: string): Promise<void> {
+    await this.inner.delete(providerId, accountId);
+    this.cache.delete(credentialRef(providerId, accountId));
   }
 
-  invalidate(providerId?: ProviderId): void {
-    if (providerId) this.cache.delete(providerId);
-    else this.cache.clear();
+  invalidate(): void {
+    this.cache.clear();
   }
 }
 
@@ -121,6 +123,8 @@ export interface AppContext {
   db: Db;
   repos: Repos;
   credentials: CachedCredentialStore;
+  /** Saved accounts per provider and which one is active. */
+  accounts: AccountService;
   adapters: ProviderAdapterRegistry;
   clients: ClientService;
   registry: ModelRegistry;
@@ -145,7 +149,9 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     // MODELBRIDGE_KEYRING_SERVICE isolates tests from the real "ModelBridge" keychain entries.
     opts.credentials ?? new KeyringCredentialStore(process.env.MODELBRIDGE_KEYRING_SERVICE || undefined),
   );
-  const keyFor = (id: ProviderId) => () => credentials.get(id);
+  const cli: Partial<Record<CliProviderId, CliProviderAdapter>> = {};
+  const accounts = new AccountService(repos.accounts, credentials, cli, paths.root);
+  const keyFor = (id: ProviderId) => () => accounts.activeKey(id);
   const extra = (id: ProviderId) => {
     const baseURL = testProviderBaseUrl(id);
     return { ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(baseURL ? { baseURL } : {}) };
@@ -153,19 +159,19 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
   const cliDeps = (id: CliProviderId): CliAdapterDeps => ({
     getConfiguredPath: () => repos.providers.get(id).executablePath ?? null,
     // A run that reports "not logged in" refreshes the stored status (design D5).
-    onAuthFailed: () => {
-      repos.providers.update(id, { authStatus: 'logged_out', authCheckedAt: clock.now().toISOString() });
+    // Recorded on the account that ran, which may no longer be the active one.
+    onAuthFailed: (session) => {
+      if (session) repos.accounts.update(session.accountId, { authStatus: 'logged_out', identity: null });
+      repos.providers.update(id, { authCheckedAt: clock.now().toISOString() });
     },
+    getSession: () => accounts.cliSession(id),
     ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
   });
   // Tests that inject fake adapters never touch the real CLIs unless they pass `cliEnv`.
-  const cli: Partial<Record<CliProviderId, CliProviderAdapter>> =
-    opts.adapters && !opts.cliEnv
-      ? {}
-      : {
-          'claude-cli': createCliAdapter(claudeProfile, cliDeps('claude-cli')),
-          'codex-cli': createCliAdapter(codexProfile, cliDeps('codex-cli')),
-        };
+  if (!opts.adapters || opts.cliEnv) {
+    cli['claude-cli'] = createCliAdapter(claudeProfile, cliDeps('claude-cli'));
+    cli['codex-cli'] = createCliAdapter(codexProfile, cliDeps('codex-cli'));
+  }
   const adapters: ProviderAdapterRegistry = opts.adapters ? { ...cli, ...opts.adapters } : {
     openai: createOpenAIAdapter({ getApiKey: keyFor('openai'), ...extra('openai') }),
     anthropic: createAnthropicAdapter({ getApiKey: keyFor('anthropic'), ...extra('anthropic') }),
@@ -193,14 +199,20 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     for (const pid of id ? [id] : CLI_PROVIDER_IDS) {
       const adapter = cli[pid];
       if (!adapter) continue;
-      const s = await adapter.checkStatus();
+      const checked = await Promise.all(
+        repos.accounts.list(pid).map(async (a) => ({ id: a.id, status: await adapter.checkStatus(undefined, accounts.cliSession(pid, a.id)) })),
+      );
       const now = clock.now().toISOString();
+      for (const { id: accountId, status } of checked)
+        repos.accounts.update(accountId, { authStatus: status.authStatus, identity: status.identity });
+      // Read after the check: the user may have switched meanwhile.
+      const active = repos.accounts.active(pid);
+      const s = (checked.find((c) => c.id === active?.id) ?? checked[0]!).status;
       repos.providers.update(pid, {
         cliVersion: s.version,
-        authStatus: s.authStatus,
         authCheckedAt: now,
         lastTestAt: now,
-        lastTestResult: s.installed ? s.authStatus : CLI_NOT_INSTALLED,
+        lastTestResult: s.installed ? (active?.authStatus ?? 'unknown') : CLI_NOT_INSTALLED,
       });
       out[pid] = s;
     }
@@ -212,6 +224,7 @@ export function createAppContext(opts: AppContextOptions = {}): AppContext {
     db,
     repos,
     credentials,
+    accounts,
     adapters,
     clients,
     registry,

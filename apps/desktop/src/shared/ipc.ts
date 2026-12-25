@@ -72,6 +72,22 @@ export const updateStateView = z.object({
 });
 export type UpdateStateView = z.infer<typeof updateStateView>;
 
+/** One saved login of a provider; exactly one is used at a time. */
+export const accountView = z.object({
+  id: z.string(),
+  /** Empty when the user did not name it. */
+  label: z.string(),
+  isDefault: z.boolean(),
+  active: z.boolean(),
+  maskedKey: z.string().nullable(),
+  authStatus: z.enum(['logged_in', 'logged_out', 'unknown']),
+  identity: z.string().nullable(),
+});
+export type AccountView = z.infer<typeof accountView>;
+const accountId = z.string().regex(/^(default-[a-z-]{1,40}|acc_[0-9A-Z]{26})$/);
+const accountLabel = z.string().trim().min(1).max(60);
+const apiKey = z.string().trim().min(8).max(500).regex(/^\S+$/, 'API key must not contain spaces');
+
 export const providerView = z.object({
   id: providerId,
   enabled: z.boolean(),
@@ -79,6 +95,7 @@ export const providerView = z.object({
   maskedKey: z.string().nullable(),
   lastTestAt: isoOrNull,
   lastTestResult: z.string().nullable(),
+  accounts: z.array(accountView),
   keysUrl: z.string(),
   billingUrl: z.string(),
 });
@@ -307,6 +324,7 @@ export const cliProviderView = z.object({
   verifiedRange: z.tuple([z.string(), z.string()]),
   authStatus: z.enum(['logged_in', 'logged_out', 'unknown']),
   checkedAt: isoOrNull,
+  accounts: z.array(accountView),
   installUrl: z.string(),
   usageUrl: z.string(),
   loginCommand: z.string(),
@@ -385,7 +403,7 @@ export const ipcContract = {
     request: z
       .object({
         providerId,
-        key: z.string().trim().min(8).max(500).regex(/^\S+$/, 'API key must not contain spaces'),
+        key: apiKey,
       })
       .strict(),
     response: providerView,
@@ -535,7 +553,18 @@ export const ipcContract = {
     response: cliProviderView,
   },
   /** Opens an OS terminal running the profile's fixed login command (design D10). */
-  'cli:openLogin': { request: z.object({ providerId: cliProviderId }).strict(), response: ok },
+  'cli:openLogin': {
+    request: z.object({ providerId: cliProviderId, accountId: accountId.optional() }).strict(),
+    response: ok,
+  },
+  /** API-key providers need `key`; CLI accounts log in afterwards with cli:openLogin. */
+  'accounts:add': {
+    request: z.object({ providerId, label: accountLabel, key: apiKey.optional() }).strict(),
+    response: accountView,
+  },
+  'accounts:activate': { request: z.object({ providerId, accountId }).strict(), response: ok },
+  'accounts:rename': { request: z.object({ providerId, accountId, label: accountLabel }).strict(), response: ok },
+  'accounts:remove': { request: z.object({ providerId, accountId }).strict(), response: ok },
   'workspaces:list': { request: empty, response: z.array(workspaceView) },
   'workspaces:add': {
     request: z.object({ rootPath: z.string().trim().min(1).max(1000), name: workspaceName.optional() }).strict(),

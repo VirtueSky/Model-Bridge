@@ -3,6 +3,7 @@
 import { CheckCircle2, LogIn, RefreshCw, TerminalSquare, XCircle } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AccountSwitcher } from '@/components/account-switcher';
 import { ExternalLink, useErrorMessage } from '@/components/common';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -177,6 +178,7 @@ export function AccountCard({ p, compact = false }: { p: CliProviderView; compac
             {t('accounts.checkedAt')}: {fmtDateTime(p.checkedAt)}
           </p>
         )}
+        {!compact && p.installed && <AccountSwitcher providerId={p.id} accounts={p.accounts} />}
         {!compact && <PathForm p={p} />}
       </CardContent>
     </Card>

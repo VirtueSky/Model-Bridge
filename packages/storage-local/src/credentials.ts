@@ -3,7 +3,8 @@ import { ModelBridgeError, type CredentialStore, type ProviderId } from '@modelb
 
 export const KEYRING_SERVICE = 'ModelBridge';
 
-export const credentialRef = (providerId: ProviderId): string => `provider:${providerId}`;
+export const credentialRef = (providerId: ProviderId, accountId?: string): string =>
+  accountId ? `provider:${providerId}:${accountId}` : `provider:${providerId}`;
 
 /** Minimal interface of a keyring entry so tests can inject failures. */
 export interface KeyringEntry {
@@ -34,26 +35,26 @@ export class KeyringCredentialStore implements CredentialStore {
     private readonly entry: KeyringEntryFactory = defaultFactory,
   ) {}
 
-  async get(providerId: ProviderId): Promise<string | null> {
+  async get(providerId: ProviderId, accountId?: string): Promise<string | null> {
     try {
-      return this.entry(this.service, credentialRef(providerId)).getPassword() ?? null;
+      return this.entry(this.service, credentialRef(providerId, accountId)).getPassword() ?? null;
     } catch (err) {
       throw unavailable('read', err);
     }
   }
 
-  async set(providerId: ProviderId, secret: string): Promise<void> {
+  async set(providerId: ProviderId, secret: string, accountId?: string): Promise<void> {
     if (!secret) throw new ModelBridgeError('INVALID_INPUT', 'The API key is empty.');
     try {
-      this.entry(this.service, credentialRef(providerId)).setPassword(secret);
+      this.entry(this.service, credentialRef(providerId, accountId)).setPassword(secret);
     } catch (err) {
       throw unavailable('write', err);
     }
   }
 
-  async delete(providerId: ProviderId): Promise<void> {
+  async delete(providerId: ProviderId, accountId?: string): Promise<void> {
     try {
-      this.entry(this.service, credentialRef(providerId)).deletePassword();
+      this.entry(this.service, credentialRef(providerId, accountId)).deletePassword();
     } catch (err) {
       throw unavailable('delete', err);
     }
@@ -62,17 +63,17 @@ export class KeyringCredentialStore implements CredentialStore {
 
 /** In-memory store for tests and fakes. */
 export class MemoryCredentialStore implements CredentialStore {
-  private readonly map = new Map<ProviderId, string>();
+  private readonly map = new Map<string, string>();
 
-  async get(providerId: ProviderId): Promise<string | null> {
-    return this.map.get(providerId) ?? null;
+  async get(providerId: ProviderId, accountId?: string): Promise<string | null> {
+    return this.map.get(credentialRef(providerId, accountId)) ?? null;
   }
 
-  async set(providerId: ProviderId, secret: string): Promise<void> {
-    this.map.set(providerId, secret);
+  async set(providerId: ProviderId, secret: string, accountId?: string): Promise<void> {
+    this.map.set(credentialRef(providerId, accountId), secret);
   }
 
-  async delete(providerId: ProviderId): Promise<void> {
-    this.map.delete(providerId);
+  async delete(providerId: ProviderId, accountId?: string): Promise<void> {
+    this.map.delete(credentialRef(providerId, accountId));
   }
 }
