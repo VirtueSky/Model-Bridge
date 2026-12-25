@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/modelbridge", "apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.4"
+edition = "2021"
+license = "MIT"
+
+# Small and lean: the app stays in the tray all day.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "unwind" # a panic in one request must not take the app down
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

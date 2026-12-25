@@ -14,10 +14,10 @@ export function DialogContent({
 }: ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="app-no-drag fixed inset-0 z-50 bg-black/30 backdrop-blur-xs" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/30 backdrop-blur-xs" />
       <DialogPrimitive.Content
         className={cn(
-          'glass-float app-no-drag fixed top-1/2 left-1/2 z-50 grid max-h-[88vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-3xl p-6',
+          'glass-float fixed top-1/2 left-1/2 z-50 grid max-h-[88vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-3xl p-6',
           className,
         )}
         {...props}

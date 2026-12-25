@@ -1,5 +1,4 @@
-# CI checks on PRs and main: frozen install → lint → typecheck → test.
-# Electron build/package only runs in release.yml when a version tag is pushed.
+# Checks on PRs and main. Installers are only built by release.yml.
 name: CI
 
 on:
@@ -19,7 +18,7 @@ jobs:
   check:
     name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -29,22 +28,25 @@ jobs:
       MODELBRIDGE_KEYRING_SERVICE: ModelBridge-ci
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Unit and integration tests
-        run: pnpm test
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # The desktop crate embeds the built page.
+      - run: pnpm --filter desktop exec vite build
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Contract tests (real executable, MCP client)
+        run: cargo build -p modelbridge && pnpm test:contract
+      # Driven through WebView2's DevTools port, so Windows only.
+      - name: End-to-end tests (desktop app)
+        if: runner.os == 'Windows'
+        run: pnpm --filter desktop test:e2e

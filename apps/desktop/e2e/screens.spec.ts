@@ -3,137 +3,47 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@playwright/test';
-import { ClientService } from '@modelbridge/core';
-import { ulidIds } from '@modelbridge/local-server';
-import { createDesktopRepos, createRepos, openDatabase } from '@modelbridge/storage-local';
-import { APP_DIR, clearKeyring, createTestData, launchApp, seedReady, type TestData } from './fixtures';
+import { APP_DIR, clearKeyring, cli, createTestData, launchApp, openDb, seedReady, type TestData } from './fixtures';
 import { GOOD_KEY } from './mock-provider';
 
 const OUT = process.env.MB_SCREENS_DIR ?? path.join(APP_DIR, 'test-results', 'screens');
 let data: TestData;
 
-function seedUsage(dir: string) {
-  const db = openDatabase(path.join(dir, 'modelbridge.db'));
-  const repos = createRepos(db);
-  const clients = new ClientService(repos.clients, ulidIds, { now: () => new Date() });
-  const cc = repos.clients.getByName('e2e-client')!;
-  repos.clients.update(cc.id, { name: 'claude-code' });
-  const codex = clients.create('codex', ['list_available_models']).client;
-  const day = (n: number) => {
+function seedUsage() {
+  cli(data, ['client', 'add', 'codex']);
+  const db = openDb(data);
+  db.exec("UPDATE clients SET name = 'claude-code' WHERE name = 'e2e-client'");
+  const id = (name: string) => (db.prepare('SELECT id FROM clients WHERE name = ?').get(name) as { id: string }).id;
+  const [claude, codex] = [id('claude-code'), id('codex')];
+  const request = db.prepare(
+    `INSERT INTO requests (id, client_id, tool, provider_id, model_id, state, started_at, finished_at, duration_ms,
+       input_tokens, output_tokens, usage_source, error_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'provider', ?)`,
+  );
+  const usage = db.prepare(
+    `INSERT INTO usage_daily (day, provider_id, model_id, client_id, request_count, input_tokens, output_tokens, image_count,
+       unknown_usage_count) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+  );
+  const at = (n: number) => {
     const d = new Date(Date.now() - n * 86_400_000);
-    return {
-      iso: d.toISOString(),
-      day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
-    };
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { iso: d.toISOString(), day };
   };
   let i = 0;
   for (let n = 6; n >= 0; n--) {
-    for (const [client, model, provider, inTok, outTok] of [
-      [cc.id, 'gpt-mock-text', 'openai', 1200 + n * 300, 400 + n * 90],
-      [codex.id, 'claude-mock', 'anthropic', 2500 - n * 200, 900 - n * 60],
+    const { iso, day } = at(n);
+    for (const [client, provider, model, input, output] of [
+      [claude, 'openai', 'gpt-mock-text', 1200 + n * 300, 400 + n * 90],
+      [codex, 'anthropic', 'claude-mock', 2500 - n * 200, 900 - n * 60],
     ] as const) {
-      const { iso, day: d } = day(n);
-      const id = `req_seed${i++}`;
-      repos.requests.insert({
-        id,
-        clientId: client,
-        tool: 'generate_text',
-        providerId: provider,
-        modelId: model,
-        state: 'running',
-        startedAt: iso,
-        finishedAt: null,
-        durationMs: null,
-        usage: null,
-        errorCode: null,
-        content: null,
-      });
-      repos.requests.finish(id, {
-        state: 'completed',
-        finishedAt: iso,
-        durationMs: 1800,
-        usage: {
-          inputTokens: inTok,
-          outputTokens: outTok,
-          cachedInputTokens: 0,
-          imageCount: null,
-          source: 'provider',
-        },
-        errorCode: null,
-        providerId: provider,
-        modelId: model,
-        content: null,
-        usageDay: d,
-      });
+      request.run(`req_seed${i++}`, client, 'generate_text', provider, model, 'completed', iso, iso, 1800, input, output, null);
+      usage.run(day, provider, model, client, input, output, 0, 0);
     }
   }
-  const { iso, day: d } = day(1);
-  repos.requests.insert({
-    id: 'req_img',
-    clientId: cc.id,
-    tool: 'generate_image',
-    providerId: 'openai',
-    modelId: 'gpt-image-mock',
-    state: 'running',
-    startedAt: iso,
-    finishedAt: null,
-    durationMs: null,
-    usage: null,
-    errorCode: null,
-    content: null,
-  });
-  repos.requests.finish('req_img', {
-    state: 'completed',
-    finishedAt: iso,
-    durationMs: 21000,
-    usage: {
-      inputTokens: null,
-      outputTokens: null,
-      cachedInputTokens: null,
-      imageCount: 1,
-      source: 'unknown',
-    },
-    errorCode: null,
-    providerId: 'openai',
-    modelId: 'gpt-image-mock',
-    content: null,
-    usageDay: d,
-  });
-  repos.requests.insert({
-    id: 'req_err',
-    clientId: codex.id,
-    tool: 'review_code',
-    providerId: 'anthropic',
-    modelId: 'claude-mock',
-    state: 'running',
-    startedAt: iso,
-    finishedAt: null,
-    durationMs: null,
-    usage: null,
-    errorCode: null,
-    content: null,
-  });
-  repos.requests.finish('req_err', {
-    state: 'failed',
-    finishedAt: iso,
-    durationMs: 400,
-    usage: null,
-    errorCode: 'RATE_LIMITED',
-    providerId: 'anthropic',
-    modelId: 'claude-mock',
-    content: null,
-    usageDay: d,
-  });
-  createDesktopRepos(db).prices.upsert({
-    providerId: 'anthropic',
-    modelId: 'claude-mock',
-    inputPerMtokMicros: 3_000_000,
-    outputPerMtokMicros: 15_000_000,
-    cachedInputPerMtokMicros: null,
-    perImageMicros: null,
-    currency: 'USD',
-    updatedAt: new Date().toISOString(),
-  });
+  const { iso, day } = at(1);
+  usage.run(day, 'openai', 'gpt-image-mock', claude, 0, 0, 1, 1);
+  request.run('req_err', codex, 'review_code', 'anthropic', 'claude-mock', 'failed', iso, iso, 400, null, null, 'RATE_LIMITED');
+  db.exec(`INSERT INTO model_prices (provider_id, model_id, input_per_mtok, output_per_mtok, updated_at)
+           VALUES ('anthropic', 'claude-mock', 3000000, 15000000, '${iso}')`);
   db.close();
 }
 
@@ -144,7 +54,7 @@ test('screenshots of every screen', async () => {
     prefs: { autoStartServer: true, language: process.env.MB_SCREENS_LANG ?? 'vi' },
   });
   await seedReady(data, GOOD_KEY);
-  seedUsage(data.dir);
+  seedUsage();
   const h = await launchApp(data);
   try {
     await h.page.setViewportSize({ width: 1280, height: 820 });
@@ -172,7 +82,7 @@ test('screenshots of every screen', async () => {
         await h.page.locator(`[data-route="${route}"]`).click();
         await h.page.getByTestId(`page-${route}`).waitFor();
         await h.page.waitForTimeout(route === 'usage' ? 1200 : 500);
-        await h.page.screenshot({ path: path.join(OUT, `${theme}-${route}.png`), fullPage: true });
+        await h.page.screenshot({ path: path.join(OUT, `${theme}-${route}.png`) });
       }
     }
     await h.page.evaluate(() =>
@@ -184,6 +94,6 @@ test('screenshots of every screen', async () => {
   } finally {
     await h.quit();
     await clearKeyring(data);
-    data.cleanup();
+    await data.cleanup();
   }
 });

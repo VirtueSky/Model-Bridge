@@ -1,9 +1,11 @@
-# Release: triggered by pushing a version tag that matches apps/desktop/package.json
-# (e.g. `git tag v0.2.0 && git push origin v0.2.0`; `0.2.0` works too).
-# Builds the Electron installers on native runners, then creates a GitHub Release
-# for the tag and attaches the installers plus SHA-256 files (spec desktop-packaging).
-# The in-app updater reads this release (docs/electron-github-release-update.md).
-# Run workflow by hand = test build only: installers land in Artifacts, no Release.
+# Pushing a tag that matches the version (`git tag v0.2.0 && git push origin v0.2.0`)
+# builds the app and publishes a GitHub Release. The app updates itself from the
+# bare files (crates/modelbridge/src/desktop/updates.rs):
+#   ModelBridge_<version>_x64.exe        Windows, replaces the running .exe
+#   ModelBridge_<version>_universal.dmg  macOS, its ModelBridge.app replaces the running one
+# First installs use the DMG or ModelBridge-Setup-<version>-win-x64.exe. That name is
+# also what the earlier Electron versions look for, so they update to this app.
+# A manual run only builds; the files land under Artifacts.
 name: Release
 
 on:
@@ -29,90 +31,66 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows x64
-            os: windows-latest
-            package: --win --x64
-            artifact: apps/desktop/release/*.exe
-          - name: macOS arm64
+          - { name: Windows x64, os: windows-latest, args: '', targets: '' }
+          - name: macOS universal
             os: macos-15
-            package: --mac --arm64
-            artifact: apps/desktop/release/*-mac-arm64.dmg
-          - name: macOS x64
-            os: macos-15-intel
-            package: --mac --x64
-            artifact: apps/desktop/release/*-mac-x64.dmg
+            args: --target universal-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
     env:
       MODELBRIDGE_KEYRING_SERVICE: ModelBridge-ci
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false' # unsigned builds (see docs/BUILD_RELEASE.md)
     steps:
       - uses: actions/checkout@v4
-
-      # The app reports package.json's version; a mismatched tag would make the
-      # updater offer the same release forever.
-      - name: Check tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Read the version and check the tag
+        id: version
         shell: bash
         run: |
-          for file in package.json apps/desktop/package.json; do
-            VERSION=$(node -p "require('./$file').version")
-            if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION in $file."
-              exit 1
-            fi
-          done
-
+          version=$(node -p "require('./package.json').version")
+          grep -q "^version = \"$version\"$" Cargo.toml || { echo "::error::Cargo.toml is not at $version (run scripts/bump-version.mjs)"; exit 1; }
+          if [[ "$GITHUB_REF" == refs/tags/* && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
-      - name: Install (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Unit and integration tests
-        run: pnpm test
-
-      - name: Build desktop app
-        run: pnpm --filter desktop build
-
-      - name: End-to-end tests (Playwright Electron)
-        run: pnpm --filter desktop test:e2e
-        env:
-          MB_E2E_SKIP_BUILD: '1'
-
-      - name: Package installer
-        working-directory: apps/desktop
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - name: Tests
         shell: bash
-        run: pnpm exec electron-builder --config electron-builder.config.cjs ${{ matrix.package }} --publish never
-
-      # A DMG that hdiutil cannot read must never reach the release.
-      - name: Verify DMG
-        if: runner.os == 'macOS'
-        working-directory: apps/desktop
-        run: for f in release/*.dmg; do hdiutil verify "$f"; done
-
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
+        run: |
+          pnpm --filter desktop exec vite build
+          cargo test --workspace
+          cargo build -p modelbridge
+          pnpm test:contract
+      - name: Build
+        run: pnpm --filter desktop tauri build ${{ matrix.args }}
+      - name: Collect files
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir out
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/ModelBridge.exe "out/ModelBridge_${VERSION}_x64.exe"
+            cp target/release/bundle/nsis/*-setup.exe "out/ModelBridge-Setup-${VERSION}-win-x64.exe"
+          else
+            dmg="out/ModelBridge_${VERSION}_universal.dmg"
+            cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "$dmg"
+            hdiutil verify "$dmg"
+            # The names the earlier Electron versions look for.
+            cp "$dmg" "out/ModelBridge-${VERSION}-mac-arm64.dmg"
+            cp "$dmg" "out/ModelBridge-${VERSION}-mac-x64.dmg"
+          fi
+      - uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.os }}
-          path: ${{ matrix.artifact }}
+          name: files-${{ matrix.os }}
+          path: out/*
           if-no-files-found: error
-
-      - name: Upload Playwright traces on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-traces-${{ matrix.os }}
-          path: apps/desktop/test-results
-          if-no-files-found: ignore
 
   release:
     name: Publish GitHub Release
@@ -122,39 +100,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download installers
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          pattern: installer-*
+          pattern: files-*
           path: dist
           merge-multiple: true
-
-      # One `<file>.sha256` per installer (read by the in-app updater) plus a combined list.
-      - name: Generate checksums
-        working-directory: dist
-        run: |
-          # Exactly one file per installer; duplicates would mean two jobs built the same target.
-          ls -l
-          [ "$(ls *.exe *.dmg | wc -l)" -eq 3 ] || { echo "::error::Expected 3 installers."; exit 1; }
-          for file in *.exe *.dmg; do sha256sum "$file" > "$file.sha256"; done
-          sha256sum *.exe *.dmg > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      # Draft → upload → publish, so the updater never sees a release with missing files.
-      - name: Create release and upload installers
+      # Draft → upload → publish, so no app ever sees a release with missing files.
+      # GitHub computes the SHA-256 digests the app checks.
+      - name: Create release and upload files
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          shopt -s nullglob
-          files=(dist/*.exe dist/*.dmg dist/*.sha256 dist/SHA256SUMS.txt)
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          ls -l dist
+          [ "$(ls dist | wc -l)" -eq 5 ] || { echo "::error::Expected 5 files."; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
             exit 0
           fi
           flags=(--latest)
           if [[ "$TAG" == *-* ]]; then flags=(--prerelease --latest=false); fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "ModelBridge $TAG" --generate-notes
-          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false "${flags[@]}"
+          gh release create "$TAG" --draft --verify-tag --title "ModelBridge $TAG" --generate-notes
+          gh release upload "$TAG" dist/*
+          gh release edit "$TAG" --draft=false "${flags[@]}"

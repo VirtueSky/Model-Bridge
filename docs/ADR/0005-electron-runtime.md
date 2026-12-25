@@ -1,6 +1,6 @@
 # ADR 0005 — Runtime Electron và chế độ `--cli`
 
-- **Trạng thái**: Accepted (spike 2026-12-03, Windows 11 x64). macOS: chưa test (không có thiết bị, sẽ chạy trên CI).
+- **Trạng thái**: Đã thay thế bởi [ADR 0008](0008-tauri-rust.md). Trước đó: Accepted (spike 2026-12-03, Windows 11 x64). macOS: chưa test (không có thiết bị, sẽ chạy trên CI).
 - **Mã spike**: `apps/desktop/spike/` (`runtime-poc.cjs`, `app-main.cjs`, `pack.mjs`, `stdin-probe.cjs`, `harness.mjs`, `console-check.ps1`). Đầu ra đóng gói `spike/out/` không commit.
 
 ## Phiên bản

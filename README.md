@@ -20,12 +20,12 @@ Mọi thứ chạy local: server chỉ nghe trên `127.0.0.1`, không có dịch
 
 ## Dùng ứng dụng desktop (khuyến nghị)
 
-Không cần cài Node.js hay gõ lệnh.
+Không cần cài thêm gì hay gõ lệnh. App tự cập nhật.
 
 ### 1. Cài đặt
 
 - **Windows 10/11 x64**: tải `ModelBridge-Setup-…-win-x64.exe` rồi chạy. Nếu Windows hiện "Windows protected your PC", bấm **More info** rồi **Run anyway** (bản chưa ký số). App được cài cho tài khoản của bạn, không cần quyền admin. Installer sẽ hỏi có thêm lệnh `modelbridge` vào PATH không. Nếu không dùng terminal, chọn **No**.
-- **macOS**: tải DMG đúng loại máy (`mac-arm64` cho Apple Silicon, `mac-x64` cho Intel), kéo ModelBridge vào Applications. Lần đầu mở, nếu macOS chặn, vào **System Settings → Privacy & Security → Open Anyway**.
+- **macOS 11 trở lên**: tải `ModelBridge_…_universal.dmg` (dùng cho cả Apple Silicon và Intel), kéo ModelBridge vào Applications. Lần đầu mở, nếu macOS chặn, vào **System Settings → Privacy & Security → Open Anyway**.
 
 Để dùng tài khoản, máy cần có sẵn [Claude Code](https://docs.anthropic.com/en/docs/claude-code) và/hoặc [Codex CLI](https://github.com/openai/codex) và đã đăng nhập ít nhất một lần (`claude auth login`, `codex login`). App có nút mở terminal đăng nhập nếu bạn chưa đăng nhập.
 
@@ -82,7 +82,7 @@ Màn hình **Token & chi phí** cho biết token vào/ra, số ảnh và số re
 
 ![Tổng quan](docs/images/light-overview.png)
 
-Đóng cửa sổ chỉ ẩn app xuống khay hệ thống (Windows) hoặc menu bar (macOS); server vẫn phục vụ agent. Muốn tắt hẳn, chọn **Thoát hẳn** trong menu của biểu tượng. Trong **Cài đặt** có các tùy chọn: khởi động cùng máy, giao diện sáng/tối, tiếng Việt/English, port, thư mục output và các giới hạn.
+Đóng cửa sổ thì app thu xuống khay hệ thống (Windows) hoặc menu bar (macOS) và nhả bộ nhớ của giao diện; server vẫn phục vụ agent. Muốn tắt hẳn, chọn **Thoát hẳn** trong menu của biểu tượng. Trong **Cài đặt** có các tùy chọn: khởi động cùng máy, giao diện sáng/tối, tiếng Việt/English, port, thư mục output và các giới hạn.
 
 ### Gỡ cài đặt
 
@@ -92,35 +92,19 @@ Bấm **Ngắt kết nối** cho từng client trong app, rồi gỡ app (Window
 
 ## Dùng bằng dòng lệnh (CLI headless)
 
-Phần dưới dành cho người quen terminal hoặc máy không có giao diện. Bản desktop và CLI **dùng chung dữ liệu**: cấu hình bằng CLI sẽ hiện ngay trong app, và ngược lại. Nếu đã cài app desktop, lệnh `modelbridge` đi kèm app chạy được ngay mà không cần Node.js (xem [BUILD_RELEASE.md](docs/BUILD_RELEASE.md#bản-cài-gồm-những-gì)). Với lệnh đi kèm app, hãy nhập API key trong app hoặc qua `--stdin` (ví dụ `Get-Content key.txt | modelbridge provider set-key openai --stdin`), và thêm `--yes` cho các lệnh cần xác nhận, vì lời nhắc tương tác trong terminal không được hỗ trợ.
+Phần dưới dành cho người quen terminal hoặc máy không có giao diện. Bản desktop và CLI **dùng chung dữ liệu**: cấu hình bằng CLI sẽ hiện ngay trong app, và ngược lại. Nếu đã cài app desktop, lệnh `modelbridge` đi kèm app chạy được ngay (xem [BUILD_RELEASE.md](docs/BUILD_RELEASE.md#bản-cài-gồm-những-gì)).
 
-### Yêu cầu (khi chạy từ mã nguồn)
+### Chạy từ mã nguồn
 
-- Node.js **≥ 22.13** và pnpm (qua `corepack enable`).
-- Windows 10/11 x64. macOS chưa được kiểm thử (xem [docs/TESTING.md](docs/TESTING.md)).
-- Claude Code và/hoặc Codex CLI đã đăng nhập, **hoặc** API key của OpenAI và/hoặc Anthropic (nâng cao).
-
-### Cài đặt từ mã nguồn
+Cần [Rust](https://rustup.rs) (trên Windows kèm Visual Studio Build Tools, trên macOS kèm Xcode Command Line Tools). Riêng CLI không cần Node.js:
 
 ```bash
 git clone <repo-url> Model-Bridge
 cd Model-Bridge
-corepack enable
-pnpm install --frozen-lockfile
-pnpm build
+cargo build --release -p modelbridge      # → target/release/modelbridge-cli
 ```
 
-Lệnh CLI nằm ở `apps/local-server/dist/bin.js`. Để gõ ngắn gọn, hãy tạo alias:
-
-```powershell
-# PowerShell (thêm vào $PROFILE để dùng lâu dài)
-function modelbridge { node "D:\path\to\Model-Bridge\apps\local-server\dist\bin.js" @args }
-```
-
-```bash
-# bash/zsh
-alias modelbridge="node /path/to/Model-Bridge/apps/local-server/dist/bin.js"
-```
+Để gõ ngắn gọn, hãy đặt alias `modelbridge` trỏ tới file đó. Cách build app desktop nằm trong [BUILD_RELEASE.md](docs/BUILD_RELEASE.md).
 
 ### Quickstart: dùng tài khoản Claude Code / Codex đã đăng nhập (khuyến nghị)
 
@@ -201,7 +185,7 @@ modelbridge stop
 claude mcp add --transport http --scope user modelbridge http://127.0.0.1:17890/mcp --header "Authorization: Bearer <token>"
 
 # Codex: stdio (khuyến nghị)
-codex mcp add modelbridge --env MODELBRIDGE_TOKEN=<token> -- node /path/to/apps/local-server/dist/bin.js bridge
+codex mcp add modelbridge --env MODELBRIDGE_TOKEN=<token> -- "<đường dẫn ModelBridge>" --cli bridge
 ```
 
 Với Codex, hãy thêm `tool_timeout_sec = 300` vào mục `[mcp_servers.modelbridge]` trong `~/.codex/config.toml`, vì tạo ảnh có thể mất hơn 60 giây (mức mặc định). Cú pháp đã được đối chiếu với Claude Code 2.1.322 và Codex CLI 0.171.0 ([ADR 0003](docs/ADR/0003-client-auth.md)).
@@ -241,6 +225,6 @@ Sau đó xóa thư mục dữ liệu (`%APPDATA%\ModelBridge`) và gỡ entry `m
 - [docs/SECURITY.md](docs/SECURITY.md): mô hình mối đe dọa và biện pháp bảo vệ
 - [docs/TESTING.md](docs/TESTING.md): cách chạy test, kết quả và các phần chưa kiểm thử
 - [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md): build installer, bản chưa ký, gỡ cài đặt
-- [docs/ADR/](docs/ADR/): các quyết định kỹ thuật
+- [docs/ADR/](docs/ADR/): các quyết định kỹ thuật (vì sao dùng Tauri + Rust: [ADR 0008](docs/ADR/0008-tauri-rust.md))
 - [docs/ADR/0007-cli-account-providers.md](docs/ADR/0007-cli-account-providers.md): provider dùng tài khoản Claude Code / Codex CLI (Draft)
 - [docs/ModelBridge_Local_System_Design.md](docs/ModelBridge_Local_System_Design.md): tài liệu yêu cầu gốc

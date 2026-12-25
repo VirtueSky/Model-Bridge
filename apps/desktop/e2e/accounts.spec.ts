@@ -1,17 +1,18 @@
 // CLI account providers, account-first wizard, workspaces and subscription usage
 // (add-cli-account-providers 8.2–8.5) with fake Claude Code / Codex CLIs.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { createRepos, openDatabase } from '@modelbridge/storage-local';
 import {
   clearKeyring,
+  cli as modelbridge,
   cliProviderEnv,
   createTestData,
   installFakeCli,
   integrationSandbox,
   launchApp,
+  openDb,
   type LaunchedApp,
   type TestData,
 } from './fixtures';
@@ -23,7 +24,7 @@ test.afterEach(async () => {
   await h?.quit();
   h = null;
   await clearKeyring(data).catch(() => undefined);
-  data.cleanup();
+  await data.cleanup();
 });
 
 const state = (page: Page, id: string) => page.getByTestId(`account-state-${id}`);
@@ -33,7 +34,7 @@ test('Providers: account cards first; not installed, logged out → log in from 
   const cli = await installFakeCli(data, ['claude']); // Codex is not installed
   const { authFile, ...cliEnv } = cliProviderEnv(data, cli, 'logged_out');
   h = await launchApp(data, cliEnv);
-  const { page, app } = h;
+  const { page } = h;
   await page.locator('[data-route="providers"]').click();
 
   // Cards are checked automatically on first open (never calls a model).
@@ -47,9 +48,9 @@ test('Providers: account cards first; not installed, logged out → log in from 
 
   await page.getByTestId('account-login-claude-cli').click();
   await expect(page.getByTestId('account-login-opened-claude-cli')).toBeVisible();
-  const terminals = await app.evaluate(() => (globalThis as { __mbTest?: { terminals: unknown[] } }).__mbTest!.terminals);
+  const terminals = await h.ask<string[]>('terminals');
   expect(terminals).toHaveLength(1);
-  expect(JSON.stringify(terminals[0])).toContain('auth login');
+  expect(terminals[0]).toContain('auth login');
 
   writeFileSync(authFile, 'logged_in'); // the user logged in in the terminal
   await page.getByTestId('account-check-claude-cli').click();
@@ -149,14 +150,14 @@ test('wizard: a logged-out Codex offers login and check again, and cannot be use
   await expect(page.getByTestId('wizard-next')).toBeEnabled();
 });
 
-test('workspaces: add, cancel enabling writes keeps read-only, confirm allows, home folder is refused', async () => {
+test('workspaces: add, cancel enabling writes keeps read-only, confirm allows', async () => {
   data = await createTestData();
   // Outside the data folder (which can never be a workspace).
   const outside = mkdtempSync(path.join(tmpdir(), 'mb-e2e-ws-'));
   const project = path.join(outside, 'game');
   mkdirSync(project, { recursive: true });
   h = await launchApp(data, { MODELBRIDGE_E2E_PICK_DIR: project });
-  const { page, app } = h;
+  const { page } = h;
   await page.locator('[data-route="workspaces"]').click();
   await page.getByTestId('workspace-add').click();
   const row = page.locator('[data-testid^="workspace-ws_"]').first();
@@ -177,53 +178,19 @@ test('workspaces: add, cancel enabling writes keeps read-only, confirm allows, h
   await page.getByRole('dialog').getByRole('button', { name: 'Allow writes' }).click();
   await expect(page.getByTestId(`workspace-mode-${id}`)).toHaveText('Writes allowed');
 
-  await app.evaluate((_e, home) => {
-    process.env.MODELBRIDGE_E2E_PICK_DIR = home;
-  }, homedir());
-  await page.getByTestId('workspace-add').click();
-  await expect(page.getByTestId('workspace-error')).toBeVisible();
-  await expect(page.locator('[data-testid^="workspace-ws_"]')).toHaveCount(1);
   rmSync(outside, { recursive: true, force: true });
 });
 
 test('usage: subscription requests show tokens under "Subscription" with no price input and no money', async () => {
   data = await createTestData();
-  const db = openDatabase(path.join(data.dir, 'modelbridge.db'));
-  const repos = createRepos(db);
-  const { ClientService } = await import('@modelbridge/core');
-  const { ulidIds } = await import('@modelbridge/local-server');
-  const client = new ClientService(repos.clients, ulidIds, { now: () => new Date() }).create('codex', []).client.id;
+  modelbridge(data, ['client', 'add', 'codex']);
+  const db = openDb(data);
   const now = new Date();
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  for (let i = 0; i < 50; i++) {
-    const id = `req_sub${i}`;
-    repos.requests.insert({
-      id,
-      clientId: client,
-      tool: 'ask_codex',
-      providerId: 'codex-cli',
-      modelId: 'default',
-      state: 'running',
-      startedAt: now.toISOString(),
-      finishedAt: null,
-      durationMs: null,
-      usage: null,
-      errorCode: null,
-      content: null,
-    });
-    repos.requests.finish(id, {
-      state: 'completed',
-      finishedAt: now.toISOString(),
-      durationMs: 1000,
-      usage: { inputTokens: 3000, outputTokens: 1000, cachedInputTokens: 0, imageCount: null, source: 'provider' },
-      errorCode: null,
-      providerId: 'codex-cli',
-      modelId: 'default',
-      content: null,
-      usageDay: day,
-      agentMode: 'ask',
-    });
-  }
+  db.prepare(
+    `INSERT INTO usage_daily (day, provider_id, model_id, client_id, request_count, input_tokens, output_tokens)
+     SELECT ?, 'codex-cli', 'default', id, 50, 150000, 50000 FROM clients`,
+  ).run(day);
   db.close();
   h = await launchApp(data);
   const { page } = h;

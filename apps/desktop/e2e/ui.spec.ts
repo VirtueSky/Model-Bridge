@@ -29,7 +29,7 @@ test.afterEach(async () => {
   h = null;
   await mock.close();
   await clearKeyring(data).catch(() => undefined);
-  data.cleanup();
+  await data.cleanup();
 });
 
 const env = () => ({ MODELBRIDGE_TEST_OPENAI_BASE_URL: mock.baseUrl });

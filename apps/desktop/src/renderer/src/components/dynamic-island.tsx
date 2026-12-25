@@ -29,7 +29,7 @@ export function DynamicIsland() {
   if (!status) return null;
   return (
     // `dark`: the island is black in both themes, so its content uses the dark tokens.
-    <div ref={ref} className="island app-no-drag dark absolute top-1.5 left-1/2 -translate-x-1/2 text-sm">
+    <div ref={ref} className="island dark absolute top-1.5 left-1/2 -translate-x-1/2 text-sm">
       <button
         type="button"
         aria-expanded={open}

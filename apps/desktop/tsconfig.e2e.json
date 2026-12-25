@@ -1,24 +1,17 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "noEmit": true,
-    "composite": false,
-    "declaration": false,
-    "declarationMap": false,
     "lib": [
       "ES2023",
       "DOM",
       "DOM.Iterable"
-    ],
-    "types": [
-      "node"
-    ],
-    "module": "ESNext",
-    "moduleResolution": "Bundler"
+    ]
   },
   "include": [
     "e2e",
     "playwright.config.ts",
-    "src/preload/api.d.ts"
+    "vite.config.ts",
+    "src/shared",
+    "src/renderer/src/lib/bridge.ts"
   ]
 }

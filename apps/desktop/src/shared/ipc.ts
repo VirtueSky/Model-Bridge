@@ -1,7 +1,5 @@
-// Typed IPC contract (design D5): every channel has a request and a response
-// schema. Main parses requests (rejecting bad payloads) and responses (Zod
-// objects strip unknown keys, so nothing outside the schema — e.g. a full API
-// key — can ever reach the renderer).
+// Types of every request and answer between the page and the Rust side
+// (crates/modelbridge/src/desktop/ipc.rs), which does the actual checking.
 import { z } from 'zod';
 import { CAPABILITIES, CLI_PROVIDER_IDS, PROVIDER_IDS, TOOL_NAMES } from './domain.js';
 import type { InvokeChannel } from './channels.js';
@@ -54,13 +52,14 @@ export const updateStateView = z.object({
   current: z.string(),
   /** Packaged build: automatic checks and installing are available. */
   supported: z.boolean(),
-  status: z.enum(['idle', 'checking', 'upToDate', 'available', 'downloading', 'downloaded', 'error']),
+  status: z.enum(['idle', 'checking', 'upToDate', 'available', 'downloading', 'installed', 'error']),
   latest: z.string().nullable(),
   name: z.string().nullable(),
   notes: z.string(),
   publishedAt: isoOrNull,
   pageUrl: z.string(),
-  installKind: z.enum(['installer', 'dmg', 'page']).nullable(),
+  /** bundle = the app replaces itself; page = opens the release page. */
+  installKind: z.enum(['bundle', 'page']).nullable(),
   size: z.number().int().nullable(),
   /** The user chose "skip this version" for `latest` (automatic checks only). */
   skipped: z.boolean(),
@@ -374,12 +373,10 @@ export const ipcContract = {
   'server:restart': { request: empty, response: serverStatusView },
   'update:get': { request: empty, response: updateStateView },
   'update:check': { request: empty, response: updateStateView },
-  'update:download': { request: empty, response: updateStateView },
-  /** Windows: runs the installer silently and quits; macOS: opens the DMG; otherwise opens the release page. */
-  'update:install': {
-    request: empty,
-    response: z.object({ action: z.enum(['installer', 'dmg', 'page', 'cancelled']) }),
-  },
+  /** Downloads, checks and puts the new version in place; or opens the release page. */
+  'update:install': { request: empty, response: z.object({ action: z.enum(['installed', 'page']) }) },
+  /** Quits and starts the version just installed. */
+  'update:restart': { request: empty, response: ok },
   'update:skip': { request: empty, response: updateStateView },
   'overview:get': {
     request: empty,

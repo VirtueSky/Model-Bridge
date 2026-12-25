@@ -1,5 +1,7 @@
 # Xây dựng app Electron: build tự động bằng GitHub Actions và kiểm tra cập nhật trong app
 
+> **Tài liệu cũ.** Mô tả cơ chế cập nhật của bản Electron (đến 0.1.4). Cách hiện tại: [BUILD_RELEASE.md](BUILD_RELEASE.md#cập-nhật-trong-app).
+
 Tài liệu này mô tả quy trình đang dùng cho Devkit, viết lại dạng mẫu để áp dụng cho app Electron khác.
 
 **Kết quả cuối cùng:**

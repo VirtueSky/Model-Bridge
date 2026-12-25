@@ -1,5 +1,5 @@
 // Update banner and Settings card (docs/electron-github-release-update.md §9).
-// Checks, downloads and installs all run in main; this only renders its state.
+// Checks, downloads and installs all run in Rust; this only renders its state.
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -14,7 +14,7 @@ import { useIpcMutation, useIpcQuery } from '@/lib/hooks';
 import { call } from '@/lib/ipc';
 import type { UpdateStateView } from '@shared/ipc';
 
-/** Live update state: initial fetch + push events from main. */
+/** Live update state: initial fetch + push events. */
 export function useUpdateState(): UpdateStateView | undefined {
   const qc = useQueryClient();
   const q = useIpcQuery('update:get');
@@ -26,39 +26,24 @@ export function useUpdateState(): UpdateStateView | undefined {
 }
 
 const hasUpdate = (s: UpdateStateView | undefined): s is UpdateStateView =>
-  Boolean(s && ['available', 'downloading', 'downloaded'].includes(s.status) && s.latest);
+  Boolean(s && ['available', 'downloading', 'installed'].includes(s.status) && s.latest);
 
 function UpdateNotice({ state }: { state: UpdateStateView }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState(false);
-  const [dmgOpened, setDmgOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const size = state.size ? ` (${fmtBytes(state.size)})` : '';
-  const kind = state.supported ? state.installKind : 'page';
-  const label =
-    kind === 'page'
-      ? t('update.openPage')
-      : kind === 'installer'
-        ? state.status === 'downloaded'
-          ? t('update.install')
-          : `${t('update.downloadInstall')}${size}`
-        : state.status === 'downloaded'
-          ? t('update.openDmg')
-          : `${t('update.download')}${size}`;
+  const installed = state.status === 'installed';
+  const page = state.installKind !== 'bundle';
+  const label = installed ? t('update.restart') : page ? t('update.openPage') : `${t('update.install')}${size}`;
 
   const run = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (kind === 'page') {
-        await call('shell:openExternal', { url: state.pageUrl });
-        return;
-      }
-      if (state.status !== 'downloaded') await call('update:download');
-      const r = await call('update:install');
-      if (r.action === 'dmg') setDmgOpened(true);
+      await call(installed ? 'update:restart' : 'update:install');
     } catch {
       setError(t('update.failed'));
     } finally {
@@ -108,16 +93,16 @@ function UpdateNotice({ state }: { state: UpdateStateView }) {
             />
           </div>
         )}
-        {dmgOpened && <p className="text-xs">{t('update.dmgHelp')}</p>}
+        {installed && <p>{t('update.installed')}</p>}
         {errorText && state.status !== 'downloading' && (
           <p className="text-xs text-destructive">{errorText}</p>
         )}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={busy || state.status === 'downloading'} onClick={() => void run()}>
-            {kind === 'page' ? <ExternalLink /> : <Download />}
+            {installed ? <RefreshCw /> : page ? <ExternalLink /> : <Download />}
             {state.status === 'downloading' ? t('update.downloading') : label}
           </Button>
-          {!state.skipped && (
+          {!state.skipped && !installed && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void call('update:skip')}>
               {t('update.skip')}
             </Button>

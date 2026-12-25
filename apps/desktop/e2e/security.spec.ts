@@ -2,46 +2,19 @@ import { expect, test } from '@playwright/test';
 import { createTestData, launchApp, type LaunchedApp, type TestData } from './fixtures';
 
 let data: TestData;
-let handle: LaunchedApp;
+let h: LaunchedApp;
 
 test.beforeAll(async () => {
   data = await createTestData();
-  handle = await launchApp(data);
+  h = await launchApp(data);
 });
-
 test.afterAll(async () => {
-  await handle?.quit();
-  data?.cleanup();
+  await h?.quit();
+  await data?.cleanup();
 });
 
-test('renderer is loaded from the packaged app:// origin', async () => {
-  expect(handle.page.url()).toMatch(/^app:\/\/bundle\//);
-});
-
-test('window uses sandbox, contextIsolation and no nodeIntegration', async () => {
-  const prefs = await handle.app.evaluate(({ BrowserWindow }) => {
-    const wc = BrowserWindow.getAllWindows()[0]!.webContents as unknown as {
-      getLastWebPreferences(): Record<string, unknown> | null;
-    };
-    const wp = wc.getLastWebPreferences();
-    return {
-      sandbox: wp?.sandbox,
-      contextIsolation: wp?.contextIsolation,
-      nodeIntegration: wp?.nodeIntegration,
-      webviewTag: wp?.webviewTag,
-    };
-  });
-  expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false });
-  const globals = await handle.page.evaluate(() => ({
-    require: typeof (globalThis as { require?: unknown }).require,
-    process: typeof (globalThis as { process?: unknown }).process,
-    bridge: typeof window.modelbridge?.invoke,
-  }));
-  expect(globals).toEqual({ require: 'undefined', process: 'undefined', bridge: 'function' });
-});
-
-test('IPC works from the app window and rejects unknown channels', async () => {
-  const r = await handle.page.evaluate(async () => ({
+test('IPC works from the page and rejects unknown channels', async () => {
+  const r = await h.page.evaluate(async () => ({
     ok: await window.modelbridge.invoke('app:info'),
     unknown: await (window.modelbridge.invoke as (c: string) => Promise<unknown>)('fs:readFile'),
   }));
@@ -49,42 +22,45 @@ test('IPC works from the app window and rejects unknown channels', async () => {
   expect(r.unknown).toMatchObject({ ok: false, error: { code: 'UNKNOWN_CHANNEL' } });
 });
 
-test('navigation to an external URL is blocked', async () => {
-  const before = handle.page.url();
-  await handle.page.evaluate(() => {
+test('the page has no other commands: files, shell, windows and plugins are closed', async () => {
+  const errors = await h.page.evaluate(async () => {
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke(c: string, a?: object): Promise<unknown> } })
+      .__TAURI_INTERNALS__;
+    const tries: [string, object][] = [
+      ['plugin:opener|open_path', { path: 'C:/Windows/win.ini' }],
+      ['plugin:dialog|open', { options: {} }],
+      ['plugin:notification|notify', { options: { title: 'x' } }],
+      ['plugin:autostart|enable', {}],
+      ['plugin:webview|create_webview_window', { options: { label: 'x', url: 'https://example.com' } }],
+      ['plugin:event|emit', { event: 'server:status', payload: {} }],
+      ['nope', {}],
+    ];
+    return Promise.all(tries.map(([c, a]) => invoke(c, a).then(() => `${c} worked`, () => null)));
+  });
+  expect(errors.filter(Boolean)).toEqual([]);
+});
+
+test('navigation away and new windows are blocked', async () => {
+  const before = h.page.url();
+  await h.page.evaluate(() => {
     window.location.href = 'https://example.com/';
   });
-  await handle.page.waitForTimeout(1500);
-  expect(handle.page.url()).toBe(before);
-  expect(handle.app.windows()).toHaveLength(1);
+  await h.page.waitForTimeout(1200);
+  expect(h.page.url()).toBe(before);
+  await h.page.evaluate(() => void window.open('https://example.com/'));
+  await h.page.waitForTimeout(500);
+  expect(h.page.context().pages()).toHaveLength(1);
 });
 
-test('window.open is denied (no new window)', async () => {
-  const opened = await handle.page.evaluate(() => window.open('file:///C:/Windows/win.ini') === null);
-  expect(opened).toBe(true);
-  await handle.page.waitForTimeout(500);
-  expect(handle.app.windows()).toHaveLength(1);
-});
-
-test('CSP header is served and blocks inline script', async () => {
-  const result = await handle.page.evaluate(async () => {
-    const res = await fetch('app://bundle/index.html');
+test('CSP blocks inline scripts and foreign requests', async () => {
+  const r = await h.page.evaluate(async () => {
     const script = document.createElement('script');
     script.textContent = 'window.__inlineRan = true';
     document.head.appendChild(script);
     return {
-      csp: res.headers.get('content-security-policy'),
-      inlineRan: (window as { __inlineRan?: boolean }).__inlineRan ?? false,
+      inline: (window as { __inlineRan?: boolean }).__inlineRan ?? false,
+      fetched: await fetch('https://example.com/').then(() => true, () => false),
     };
   });
-  expect(result.csp).toContain("script-src 'self'");
-  expect(result.csp).toContain("default-src 'none'");
-  expect(result.inlineRan).toBe(false);
-});
-
-test('app:// refuses path traversal', async () => {
-  const status = await handle.page.evaluate(
-    async () => (await fetch('app://bundle/..%2F..%2Fpackage.json')).status,
-  );
-  expect([403, 404]).toContain(status);
+  expect(r).toEqual({ inline: false, fetched: false });
 });

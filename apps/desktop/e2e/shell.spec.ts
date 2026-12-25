@@ -1,158 +1,98 @@
-// Desktop shell + server supervision end-to-end (tasks 4.1, 4.4).
-import { execFile, spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { promisify } from 'node:util';
-import { expect, test, type ElectronApplication } from '@playwright/test';
+// Window, tray and the server inside the app.
+import { expect, test } from '@playwright/test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import {
-  APP_DIR,
   clearKeyring,
+  cli,
   createTestData,
   launchApp,
   processesMatching,
   seedReady,
+  type LaunchedApp,
+  type ServerStatus,
   type TestData,
 } from './fixtures';
 import { GOOD_KEY, startMockOpenAI } from './mock-provider';
 
-const run = promisify(execFile);
-const require = createRequire(import.meta.url);
-const ELECTRON = require('electron') as unknown as string;
-const LOCAL_SERVER_BIN = path.resolve(APP_DIR, '../local-server/dist/bin.js');
+let data: TestData;
+test.afterEach(async () => {
+  await clearKeyring(data).catch(() => undefined);
+  try {
+    cli(data, ['stop']); // never leave a server behind
+  } catch {
+    /* not running */
+  }
+  await data.cleanup();
+});
 
-interface Status {
-  state: string;
-  owner: string | null;
-  pid: number | null;
-  port: number | null;
+async function running(h: LaunchedApp): Promise<ServerStatus> {
+  await expect.poll(async () => (await h.ask<ServerStatus>('status')).state, { timeout: 20_000 }).toBe('running');
+  return h.ask('status');
 }
-interface Hooks {
-  quit(choice?: string): Promise<void>;
-  notices: string[];
-  trayTooltip(): string;
-  windowVisible(): boolean;
-  closeWindow(): void;
-  serverStatus(): Status;
-}
-type G = { __mbTest: Hooks };
-
-const status = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis as unknown as G).__mbTest.serverStatus());
-const notices = (app: ElectronApplication) =>
-  app.evaluate(() => [...(globalThis as unknown as G).__mbTest.notices]);
-const visible = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis as unknown as G).__mbTest.windowVisible());
-const closeWindow = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis as unknown as G).__mbTest.closeWindow());
-const tooltip = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis as unknown as G).__mbTest.trayTooltip());
-
-async function waitForState(app: ElectronApplication, state: string): Promise<Status> {
-  let last: Status | null = null;
-  await expect
-    .poll(
-      async () => {
-        last = await status(app);
-        return last.state;
-      },
-      { timeout: 40_000 },
-    )
-    .toBe(state);
-  return last!;
-}
-
+const healthy = (port: number | null) => fetch(`http://127.0.0.1:${port}/health`).then((r) => r.ok, () => false);
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  } catch {
+    return false;
   }
 };
 
-let data: TestData;
-test.afterEach(async () => {
-  await clearKeyring(data).catch(() => undefined);
-  // Best effort: never leave a server behind if a test failed midway.
-  await run(process.execPath, [LOCAL_SERVER_BIN, '--data-dir', data.dir, 'stop'], {
-    env: { ...process.env, MODELBRIDGE_HOME: data.dir },
-  }).catch(() => undefined);
-  data.cleanup();
-});
-
-test('closing the window hides to tray, keeps the server serving and shows the first-close notice once', async () => {
+test('closing the window removes the web view, keeps the server, tells the user once, and it opens again', async () => {
   data = await createTestData({ prefs: { autoStartServer: true, firstCloseNoticeShown: false } });
   const h = await launchApp(data);
-  const st = await waitForState(h.app, 'running');
-  expect(await tooltip(h.app)).toMatch(/Running/);
+  const st = await running(h);
+  expect(st).toMatchObject({ owner: 'app', pid: h.pid });
+  expect(await h.ask('tooltip')).toBe('ModelBridge — Running');
 
-  await closeWindow(h.app);
-  await expect.poll(() => visible(h.app)).toBe(false);
-  expect(await notices(h.app)).toEqual(['ModelBridge is still running']);
-  const health = await fetch(`http://127.0.0.1:${st.port}/health`);
-  expect(health.ok).toBe(true);
-  expect((await status(h.app)).state).toBe('running');
+  await h.page.getByRole('button', { name: 'Close' }).click();
+  await expect.poll(() => h.ask('open')).toBe(false);
+  expect(await h.ask('notices')).toEqual(['ModelBridge is still running']);
+  expect(await healthy(st.port)).toBe(true);
+  // Only the app itself is left: every WebView2 process is gone.
+  await expect.poll(() => processesMatching(data.dir), { timeout: 15_000 }).toEqual([]);
 
-  // Second close: no repeated notice.
-  await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.show());
-  await closeWindow(h.app);
-  await expect.poll(() => visible(h.app)).toBe(false);
-  expect(await notices(h.app)).toHaveLength(1);
+  await h.ask('show');
+  const page = await h.reopened();
+  await expect(page.getByTestId('server-state').first()).toHaveText(/Running/);
+  await h.ask('close');
+  await expect.poll(() => h.ask('open')).toBe(false);
+  expect(await h.ask('notices')).toHaveLength(1);
   await h.quit();
+  expect(await healthy(st.port)).toBe(false);
 });
 
-test('opening the app a second time focuses the existing window instead of starting another instance', async () => {
-  data = await createTestData();
+test('without background mode, closing the window quits the app and its server', async () => {
+  data = await createTestData({ prefs: { autoStartServer: true, backgroundMode: false } });
   const h = await launchApp(data);
-  await closeWindow(h.app);
-  await expect.poll(() => visible(h.app)).toBe(false);
-
-  const second = spawn(ELECTRON, [APP_DIR], {
-    env: {
-      ...process.env,
-      MODELBRIDGE_HOME: data.dir,
-      MODELBRIDGE_KEYRING_SERVICE: data.keyringService,
-      MODELBRIDGE_E2E: '1',
-    },
-  });
-  const code = await new Promise<number | null>((r) => second.once('exit', r));
-  expect(code).toBe(0);
-  await expect.poll(() => visible(h.app)).toBe(true);
-  expect(h.app.windows()).toHaveLength(1);
-  await h.quit();
+  const st = await running(h);
+  await h.ask('close').catch(() => undefined);
+  await expect.poll(() => alive(h.pid), { timeout: 20_000 }).toBe(false);
+  expect(await healthy(st.port)).toBe(false);
 });
 
-test('Quit stops the app-owned server gracefully and leaves no ModelBridge process', async () => {
+test('`modelbridge stop` and `start` in a terminal show up in the app', async () => {
   data = await createTestData({ prefs: { autoStartServer: true } });
   const h = await launchApp(data);
-  const st = await waitForState(h.app, 'running');
-  expect(st.owner).toBe('app');
-  expect(await processesMatching(data.dir)).toContain(st.pid);
-
-  await h.quit();
-  await expect.poll(() => alive(st.pid!), { timeout: 20_000 }).toBe(false);
-  await expect.poll(() => processesMatching(data.dir), { timeout: 20_000 }).toEqual([]);
+  await running(h);
+  expect(cli(data, ['stop'])).toContain('ModelBridge stopped');
+  await expect(h.page.getByTestId('server-state').first()).toHaveText(/Stopped/);
+  expect(alive(h.pid)).toBe(true);
+  expect(cli(data, ['start'])).toContain('started in the background');
+  await expect(h.page.getByTestId('server-state').first()).toHaveText(/Running · from terminal/, { timeout: 15_000 });
+  await h.quit('stop');
 });
 
 for (const choice of ['keep', 'stop'] as const) {
   test(`Quit with a terminal-started server: "${choice}"`, async () => {
     data = await createTestData({ prefs: { autoStartServer: true } });
-    const started = await run(process.execPath, [LOCAL_SERVER_BIN, '--data-dir', data.dir, 'start'], {
-      env: { ...process.env, MODELBRIDGE_HOME: data.dir },
-    });
-    expect(started.stdout).toContain('started in the background');
+    cli(data, ['start']);
     const h = await launchApp(data);
-    const st = await waitForState(h.app, 'running');
+    const st = await running(h);
     expect(st.owner).toBe('external');
     await h.quit(choice);
-    if (choice === 'keep') {
-      expect(alive(st.pid!)).toBe(true);
-      const res = await fetch(`http://127.0.0.1:${st.port}/health`);
-      expect(res.ok).toBe(true);
-    } else {
-      await expect.poll(() => alive(st.pid!), { timeout: 20_000 }).toBe(false);
-    }
+    expect(await healthy(st.port)).toBe(choice === 'keep');
   });
 }
 
@@ -162,7 +102,7 @@ test('reloading the renderer does not interrupt a running tool call', async () =
     data = await createTestData({ prefs: { autoStartServer: true } });
     const { token } = await seedReady(data, GOOD_KEY);
     const h = await launchApp(data, { MODELBRIDGE_TEST_OPENAI_BASE_URL: mock.baseUrl });
-    const st = await waitForState(h.app, 'running');
+    const st = await running(h);
     mock.delayMs = 3000;
     const client = new Client({ name: 'e2e', version: '1.0.0' }, { versionNegotiation: { mode: 'legacy' } });
     await client.connect(
@@ -177,7 +117,7 @@ test('reloading the renderer does not interrupt a running tool call', async () =
     const result = await call;
     expect(result.isError).toBeFalsy();
     expect(JSON.stringify(result.content)).toContain('mock reply to: hello during reload');
-    expect((await status(h.app)).pid).toBe(st.pid);
+    expect((await h.ask<ServerStatus>('status')).pid).toBe(st.pid);
     await client.close();
     await h.quit();
   } finally {

@@ -1,5 +1,4 @@
-// Channel allowlist shared by preload (no Zod, keeps the sandboxed preload tiny)
-// and main. `ipc.ts` binds a schema to every name here; a type test keeps them in sync.
+// Channels of the Rust side (crates/modelbridge/src/desktop/ipc.rs), typed in ipc.ts.
 
 export const INVOKE_CHANNELS = [
   'app:info',
@@ -14,8 +13,8 @@ export const INVOKE_CHANNELS = [
   'server:restart',
   'update:get',
   'update:check',
-  'update:download',
   'update:install',
+  'update:restart',
   'update:skip',
   'overview:get',
   'providers:list',
@@ -77,7 +76,3 @@ export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 /** Main → renderer push events. */
 export const EVENT_CHANNELS = ['server:status', 'nav:goto', 'update:state'] as const;
 export type EventChannel = (typeof EVENT_CHANNELS)[number];
-
-/** Single Electron IPC channel names used underneath. */
-export const IPC_INVOKE = 'mb:invoke';
-export const IPC_EVENT = 'mb:event';

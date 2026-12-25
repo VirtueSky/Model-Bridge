@@ -1,6 +1,4 @@
-// Domain constants mirrored from @modelbridge/core so the renderer bundle does
-// not pull in core (which uses node:crypto). test/shared-domain.test.ts keeps
-// them identical to core.
+// Domain constants; the same lists as crates/modelbridge/src/types.rs.
 export const CAPABILITIES = ['text', 'image-generation', 'vision', 'code-review'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 

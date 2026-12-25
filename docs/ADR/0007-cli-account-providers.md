@@ -2,7 +2,7 @@
 
 - **Trạng thái**: **Draft** — chưa qua spike với tài khoản thật (task 1.1–1.3 của change `add-cli-account-providers`).
 - **Nguồn**: `--help` của Claude Code **2.1.292** (máy dev hiện có 2.1.332) và Codex CLI **0.171.0** trên macOS; `claude auth status --json` và `codex login status` chạy thật (không gọi model). **Chưa** chạy `claude -p` hay `codex exec` với tài khoản thật, **chưa** thử trên Windows.
-- **Code**: [`claude-profile.ts`](../../packages/providers/src/cli/claude-profile.ts), [`codex-profile.ts`](../../packages/providers/src/cli/codex-profile.ts), [`adapter.ts`](../../packages/providers/src/cli/adapter.ts), [`packages/proc`](../../packages/proc/src/stream.ts).
+- **Code**: [`cli_provider.rs`](../../crates/modelbridge/src/cli_provider.rs), [`proc.rs`](../../crates/modelbridge/src/proc.rs).
 
 ## Bối cảnh
 
@@ -10,7 +10,7 @@ Người dùng đã trả tiền gói Claude Pro/Max hoặc ChatGPT Plus/Pro th�
 
 ## Quyết định chung (mọi CLI)
 
-1. **Không qua shell.** `spawn(exe, argv)` với argv mảng; prompt truyền qua **stdin**, không bao giờ nằm trong argv (không lộ trong danh sách tiến trình, không bị giới hạn độ dài dòng lệnh, không có ký tự shell nào được diễn giải). Test: `packages/proc/test/stream.test.ts` (ký tự đặc biệt, prompt 100k ký tự).
+1. **Không qua shell.** `spawn(exe, argv)` với argv mảng; prompt truyền qua **stdin**, không bao giờ nằm trong argv (không lộ trong danh sách tiến trình, không bị giới hạn độ dài dòng lệnh, không có ký tự shell nào được diễn giải). Test: `tests/contract/agents.test.ts`.
 2. **Tìm executable**: đường dẫn người dùng đặt (DB) → biến `MODELBRIDGE_CLAUDE_PATH` / `MODELBRIDGE_CODEX_PATH` → `PATH` (trên Windows, `codex` npm shim được giải về file `.exe` thật; không spawn `.cmd`).
 3. **Lọc env** cho tiến trình con: bỏ `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY` và mọi `MODELBRIDGE_*` (không phân biệt hoa thường trên Windows), thêm `MODELBRIDGE_CHILD=1`. Mục đích: CLI dùng phiên đăng nhập subscription thay vì một API key lạc trong env, và token ModelBridge không lọt sang tiến trình con.
 4. **Chống đệ quy**: tiến trình con không được nạp MCP server nào (kể cả ModelBridge), nên agent con không thể gọi lại `ask_*`/`delegate_task`.
@@ -56,7 +56,7 @@ Người dùng đã trả tiền gói Claude Pro/Max hoặc ChatGPT Plus/Pro th�
 
 ## Chưa xác minh (phải làm trong spike trước khi bỏ trạng thái Draft)
 
-Fixture trong [`packages/providers/test/fixtures/cli/`](../../packages/providers/test/fixtures/cli/README.md) hiện là **tổng hợp** theo tài liệu và `--help`, chưa phải đầu ra thật.
+Fixture trong [`tests/fixtures/cli/`](../../crates/modelbridge/tests/fixtures/cli/README.md) hiện là **tổng hợp** theo tài liệu và `--help`, chưa phải đầu ra thật.
 
 1. Hình dạng JSON/JSONL thật cho cả ba chế độ, khi chưa đăng nhập, khi hết hạn mức và khi model sai (task 1.1).
 2. Kiểm chứng an toàn (task 1.2):

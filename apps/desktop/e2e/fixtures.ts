@@ -1,17 +1,23 @@
-// Shared helpers for Playwright Electron tests. Every test gets a throwaway
-// data directory (MODELBRIDGE_HOME), an isolated keychain service and a free
-// port, so the developer's real ModelBridge data is never touched.
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// Shared helpers for tests of the real desktop app (debug build), driven through
+// WebView2's DevTools port. Every test gets a throwaway data folder, an isolated
+// keychain service and free ports: the developer's own data is never touched.
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { createRepos, openDatabase } from '@modelbridge/storage-local';
+import { chromium, type Browser, type Page } from '@playwright/test';
 
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TARGET = path.resolve(APP_DIR, '../../target/debug');
+export const APP_EXE = path.join(TARGET, 'ModelBridge.exe');
+const CLI_EXE = path.join(TARGET, 'modelbridge-cli.exe');
+const CONTRACT = path.resolve(APP_DIR, '../../tests/contract');
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -28,7 +34,8 @@ export interface TestData {
   dir: string;
   port: number;
   keyringService: string;
-  cleanup(): void;
+  /** Not synchronous: WebView2 only exits once our DevTools connection has closed. */
+  cleanup(): Promise<void>;
 }
 
 export interface SeedOptions {
@@ -36,19 +43,40 @@ export interface SeedOptions {
   outputDir?: boolean;
 }
 
+/** Runs the `modelbridge` command on the test's data. */
+export function cli(data: Pick<TestData, 'dir' | 'keyringService'>, args: string[], input = ''): string {
+  return execFileSync(CLI_EXE, args, {
+    input,
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      MODELBRIDGE_HOME: data.dir,
+      MODELBRIDGE_KEYRING_SERVICE: data.keyringService,
+      MODELBRIDGE_CLAUDE_PATH: path.join(data.dir, 'no-cli'),
+      MODELBRIDGE_CODEX_PATH: path.join(data.dir, 'no-cli'),
+    },
+  });
+}
+
+export const openDb = (data: TestData) => new DatabaseSync(path.join(data.dir, 'modelbridge.db'));
+
 /** Creates a data dir with a free port and desktop prefs (server auto-start off unless asked). */
 export async function createTestData(opts: SeedOptions = {}): Promise<TestData> {
   const dir = mkdtempSync(path.join(tmpdir(), 'mb-e2e-'));
   const port = await freePort();
-  const db = openDatabase(path.join(dir, 'modelbridge.db'));
-  const repos = createRepos(db);
-  const outputDir = path.join(dir, 'artifacts');
+  const data = {
+    dir,
+    port,
+    keyringService: `ModelBridge-e2e-${process.pid}-${Date.now()}`,
+    cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+  };
+  cli(data, ['config', 'set', 'port', String(port)]);
   if (opts.outputDir !== false) {
-    const { mkdirSync } = await import('node:fs');
-    mkdirSync(outputDir, { recursive: true });
+    const outputDir = path.join(dir, 'artifacts');
+    mkdirSync(outputDir);
+    cli(data, ['config', 'set', 'output-dir', outputDir]);
   }
-  repos.settings.update({ port, ...(opts.outputDir !== false ? { outputDir } : {}) });
-  db.close();
   writeFileSync(
     path.join(dir, 'desktop.json'),
     JSON.stringify({
@@ -59,18 +87,24 @@ export async function createTestData(opts: SeedOptions = {}): Promise<TestData> 
       ...opts.prefs,
     }),
   );
-  return {
-    dir,
-    port,
-    keyringService: `ModelBridge-e2e-${process.pid}-${Date.now()}`,
-    cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }),
-  };
+  return data;
+}
+
+export interface ServerStatus {
+  state: string;
+  owner: string | null;
+  pid: number | null;
+  port: number | null;
 }
 
 export interface LaunchedApp {
-  app: ElectronApplication;
   page: Page;
-  /** Quits through the app's own Quit path (stops an app-owned server; `choice` answers the external-server question). */
+  pid: number;
+  /** Asks the app itself (app.rs `listen_for_tests`). */
+  ask<T = unknown>(command: 'show' | 'close' | 'open' | 'status' | 'tooltip' | 'terminals' | 'notices'): Promise<T>;
+  /** Page of a window opened again, also by a restarted app. */
+  reopened(): Promise<Page>;
+  /** Quits like the tray menu; `choice` answers the external-server question. */
   quit(choice?: 'stop' | 'keep'): Promise<void>;
 }
 
@@ -96,46 +130,75 @@ export function integrationSandbox(
 export async function launchApp(
   data: TestData,
   extraEnv: Record<string, string> = {},
-  args: string[] = [],
+  exe = APP_EXE,
 ): Promise<LaunchedApp> {
-  const app = await electron.launch({
-    args: [APP_DIR, ...args],
-    cwd: APP_DIR,
+  if (!existsSync(APP_EXE)) throw new Error('Build the app first: pnpm --filter desktop test:e2e does it.');
+  const cdp = Number(extraEnv.MODELBRIDGE_E2E_CDP ?? (await freePort()));
+  const child = spawn(exe, [], {
     env: {
       ...process.env,
       MODELBRIDGE_HOME: data.dir,
       MODELBRIDGE_KEYRING_SERVICE: data.keyringService,
       MODELBRIDGE_E2E: '1',
+      MODELBRIDGE_E2E_CDP: String(cdp),
       MODELBRIDGE_E2E_INTEGRATION_ENV: integrationSandbox(data),
       // CLI account providers never see the developer's real claude/codex (tests opt in with cliProviderEnv).
       MODELBRIDGE_E2E_CLI_ENV: JSON.stringify({ PATH: path.join(data.dir, 'no-cli') }),
-      MODELBRIDGE_CLAUDE_PATH: path.join(data.dir, 'no-cli', 'claude'),
-      MODELBRIDGE_CODEX_PATH: path.join(data.dir, 'no-cli', 'codex'),
       ...extraEnv,
     },
   });
-  const page = await app.firstWindow();
-  await page.waitForLoadState('domcontentloaded');
-  return {
-    app,
-    page,
-    async quit(choice) {
-      try {
-        await app.evaluate(async (_e, c) => {
-          const hooks = (globalThis as { __mbTest?: { quit(choice?: string): Promise<void> } }).__mbTest;
-          await hooks?.quit(c);
-        }, choice);
-      } catch {
-        /* app already gone */
+  let log = '';
+  child.stderr.on('data', (d: Buffer) => (log += d.toString()));
+  const exited = new Promise<void>((r) => child.once('exit', () => r()));
+  const waiting: ((answer: string) => void)[] = [];
+  createInterface({ input: child.stdout }).on('line', (l) => {
+    if (l.startsWith('E2E ')) waiting.shift()?.(l.slice(4));
+  });
+  const send = (command: string) =>
+    new Promise<string>((resolve) => {
+      waiting.push(resolve);
+      child.stdin.write(`${command}\n`);
+    });
+  let connection: Browser | null = null;
+  const attach = async (first = false): Promise<Page> => {
+    const until = Date.now() + 30_000;
+    for (;;) {
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdp}`).catch(() => null);
+      const page = browser?.contexts()[0]?.pages().find((p) => p.url().includes('tauri.localhost'));
+      if (page) {
+        connection = browser;
+        await page.locator('#root > *').first().waitFor();
+        return page;
       }
-      await app.close().catch(() => {});
+      await browser?.close();
+      if (Date.now() > until || (first && child.exitCode !== null)) throw new Error(`The app window did not open.\n${log}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  const page = await attach(true).catch((e: unknown) => {
+    child.kill();
+    throw e;
+  });
+  return {
+    page,
+    pid: child.pid!,
+    ask: async <T>(command: string) => JSON.parse(await send(command)) as T,
+    reopened: () => attach(),
+    async quit(choice = 'stop') {
+      if (child.exitCode !== null) return void (await connection?.close().catch(() => undefined));
+      child.stdin.write(`quit ${choice}\n`);
+      await connection?.close().catch(() => undefined);
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 15_000))]);
+      if (child.exitCode === null) {
+        child.kill();
+        throw new Error(`The app did not quit.\n${log}`);
+      }
     },
   };
 }
 
 /** PIDs of processes whose command line contains `needle` (Windows: CIM; POSIX: ps). */
 export async function processesMatching(needle: string): Promise<number[]> {
-  const { execFileSync } = await import('node:child_process');
   if (process.platform === 'win32') {
     const escaped = needle.replace(/'/g, "''");
     const out = execFileSync(
@@ -162,77 +225,31 @@ export interface SeedReady {
 }
 
 /** Stores the mock OpenAI key, enables a text model as default and creates a client. */
-const requireHere = createRequire(import.meta.url);
-const ELECTRON_BIN = requireHere('electron') as unknown as string;
-const KEYRING_MODULE = requireHere.resolve('@napi-rs/keyring');
-
-/**
- * Writes/deletes a keychain item through the Electron binary, not this node process.
- * macOS keychain items are bound to the app that created them: if node creates the
- * item, the Electron server reading it hits an access prompt and hangs (nobody can
- * click it in CI), so every MCP call that needs the key times out.
- */
-function keyringViaElectron(op: 'set' | 'delete', service: string, account: string, secret = ''): void {
-  const script = `const { Entry } = require(process.env.MB_KEYRING_MODULE);
-const e = new Entry(process.env.MB_KEYRING_SERVICE, process.env.MB_KEYRING_ACCOUNT);
-if (process.env.MB_KEYRING_OP === 'set') e.setPassword(process.env.MB_KEYRING_SECRET);
-else { try { e.deletePassword(); } catch {} }`;
-  execFileSync(ELECTRON_BIN, ['-e', script], {
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
-      MB_KEYRING_MODULE: KEYRING_MODULE,
-      MB_KEYRING_SERVICE: service,
-      MB_KEYRING_ACCOUNT: account,
-      MB_KEYRING_OP: op,
-      MB_KEYRING_SECRET: secret,
-    },
-    stdio: ['ignore', 'ignore', 'pipe'],
-    timeout: 30_000,
-  });
-}
-
 export async function seedReady(
   data: TestData,
   key: string,
   tools: string[] = ['list_available_models', 'generate_text'],
 ): Promise<SeedReady> {
-  const { ClientService } = await import('@modelbridge/core');
-  const { credentialRef } = await import('@modelbridge/storage-local');
-  const { ulidIds } = await import('@modelbridge/local-server');
-  keyringViaElectron('set', data.keyringService, credentialRef('openai'), key);
-  const db = openDatabase(path.join(data.dir, 'modelbridge.db'));
-  const repos = createRepos(db);
-  repos.providers.update('openai', { credentialRef: credentialRef('openai'), maskedKey: 'sk-…cdef' });
-  repos.models.upsert({
-    providerId: 'openai',
-    modelId: 'gpt-mock-text',
-    displayName: null,
-    capabilities: ['text'],
-    enabled: true,
-    constraints: null,
-    source: 'user',
-    validation: 'valid',
-    checkedAt: null,
-  });
-  repos.models.setDefault({ capability: 'text', scope: '*', providerId: 'openai', modelId: 'gpt-mock-text' });
-  const issued = new ClientService(repos.clients, ulidIds, { now: () => new Date() }).create(
-    'e2e-client',
-    tools as never,
-  );
+  cli(data, ['provider', 'set-key', 'openai', '--stdin', '--no-test'], key);
+  cli(data, ['model', 'add', 'openai', 'gpt-mock-text', '--cap', 'text', '--enable', '--no-validate']);
+  cli(data, ['model', 'set-default', 'text', 'openai', 'gpt-mock-text']);
+  const token = /once\): (mb_\S+)/.exec(cli(data, ['client', 'add', 'e2e-client']))![1]!;
+  const db = openDb(data);
+  const { id } = db.prepare("SELECT id FROM clients WHERE name = 'e2e-client'").get() as { id: string };
+  db.prepare('DELETE FROM client_permissions WHERE client_id = ?').run(id);
+  for (const t of tools) db.prepare('INSERT INTO client_permissions (client_id, tool) VALUES (?, ?)').run(id, t);
   db.close();
-  return { token: issued.token, clientId: issued.client.id };
+  return { token, clientId: id };
 }
 
 export async function clearKeyring(data: TestData): Promise<void> {
-  const { credentialRef } = await import('@modelbridge/storage-local');
-  for (const p of ['openai', 'anthropic'] as const) keyringViaElectron('delete', data.keyringService, credentialRef(p));
+  for (const p of ['openai', 'anthropic']) cli(data, ['provider', 'remove', p, '--yes']);
 }
 
-const FAKE_CLI = path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli.cjs');
+const FAKE_CLI = path.join(CONTRACT, 'fake-cli.cjs');
 // Windows: a compiled launcher instead of a node.exe copy, so `--flag` arguments reach the fake script.
-const { installFakeCliExe, fakeCliExeEnv } = requireHere(
-  path.resolve(APP_DIR, '../../packages/client-integrations/test/fixtures/fake-cli-exe.cjs'),
+const { installFakeCliExe, fakeCliExeEnv } = createRequire(import.meta.url)(
+  path.join(CONTRACT, 'fake-cli-exe.cjs'),
 ) as { installFakeCliExe: (binDir: string, name: string) => string; fakeCliExeEnv: () => Record<string, string> };
 
 /** Puts a fake `claude`/`codex` executable (records args, emulates `mcp add/remove`) into the integration sandbox. */
