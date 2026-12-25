@@ -18,16 +18,42 @@ Mọi thứ chạy local: server chỉ nghe trên `127.0.0.1`, không có dịch
 
 > Trạng thái: có **ứng dụng desktop** (Windows; macOS mới được build trên CI, chưa kiểm thử thật) và bản **CLI headless**. Các bản cài hiện **chưa ký số**, xem [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md#bản-chưa-ký). Provider dùng tài khoản (`claude-cli`, `codex-cli`) mới được kiểm thử với CLI giả lập, **chưa** kiểm chứng với tài khoản thật; xem phần "Chưa xác minh" trong [ADR 0007](docs/ADR/0007-cli-account-providers.md#chưa-xác-minh-phải-làm-trong-spike-trước-khi-bỏ-trạng-thái-draft).
 
+## Cài đặt
+
+**macOS** (11 trở lên, Apple Silicon và Intel): mở Terminal và chạy:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VirtueSky/Model-Bridge/main/install.sh | bash
+```
+
+Lệnh này tải bản mới nhất, kiểm tra SHA-256, cài vào Applications rồi mở app.
+
+<details>
+<summary>Cài thủ công bằng file DMG</summary>
+
+1. Tải file `.dmg` từ [Releases](https://github.com/VirtueSky/Model-Bridge/releases/latest): `ModelBridge_…_universal.dmg`. Với bản 0.1.4 trở về trước, chọn `mac-arm64` (Apple Silicon) hoặc `mac-x64` (Intel).
+2. Mở file, kéo **ModelBridge** vào **Applications**.
+3. Mở app. App chưa được Apple xác minh nên macOS sẽ chặn lần đầu: vào **System Settings → Privacy & Security**, kéo xuống, bấm **Open Anyway**.
+
+</details>
+
+**Windows** (10/11 x64):
+
+1. Tải `ModelBridge-Setup-…-win-x64.exe` từ [Releases](https://github.com/VirtueSky/Model-Bridge/releases/latest) rồi chạy. Không cần quyền admin.
+2. Nếu Windows hiện "Windows protected your PC", bấm **More info** rồi **Run anyway** (bản cài chưa ký số).
+3. Khi được hỏi có thêm lệnh `modelbridge` vào PATH không, chọn **No** nếu bạn không dùng terminal.
+
+**Để dùng tài khoản Claude hoặc ChatGPT**: máy cần có sẵn [Claude Code](https://docs.anthropic.com/en/docs/claude-code) và/hoặc [Codex CLI](https://github.com/openai/codex). Nếu bạn chưa đăng nhập, app có nút mở terminal để đăng nhập.
+
+**Cập nhật**: khi có bản mới, bấm **Cập nhật ngay** trong app rồi **Khởi động lại**. Trên macOS, bạn cũng có thể chọn **Thoát hẳn** ở biểu tượng trên menu bar rồi chạy lại lệnh cài ở trên. Cài đặt và dữ liệu được giữ nguyên.
+
+**Gỡ cài đặt**: xem [Gỡ cài đặt](#gỡ-cài-đặt).
+
 ## Dùng ứng dụng desktop (khuyến nghị)
 
-Không cần cài thêm gì hay gõ lệnh. App tự cập nhật.
+### 1. Mở app
 
-### 1. Cài đặt
-
-- **Windows 10/11 x64**: tải `ModelBridge-Setup-…-win-x64.exe` rồi chạy. Nếu Windows hiện "Windows protected your PC", bấm **More info** rồi **Run anyway** (bản chưa ký số). App được cài cho tài khoản của bạn, không cần quyền admin. Installer sẽ hỏi có thêm lệnh `modelbridge` vào PATH không. Nếu không dùng terminal, chọn **No**.
-- **macOS 11 trở lên**: tải `ModelBridge_…_universal.dmg` (dùng cho cả Apple Silicon và Intel), kéo ModelBridge vào Applications. Lần đầu mở, nếu macOS chặn, vào **System Settings → Privacy & Security → Open Anyway**.
-
-Để dùng tài khoản, máy cần có sẵn [Claude Code](https://docs.anthropic.com/en/docs/claude-code) và/hoặc [Codex CLI](https://github.com/openai/codex) và đã đăng nhập ít nhất một lần (`claude auth login`, `codex login`). App có nút mở terminal đăng nhập nếu bạn chưa đăng nhập.
+[Cài ModelBridge](#cài-đặt) rồi mở app từ Applications (macOS) hoặc Start Menu (Windows).
 
 ### 2. Làm theo trình hướng dẫn lần đầu
 
@@ -86,7 +112,7 @@ Màn hình **Token & chi phí** cho biết token vào/ra, số ảnh và số re
 
 ### Gỡ cài đặt
 
-Bấm **Ngắt kết nối** cho từng client trong app, rồi gỡ app (Windows: Settings → Apps). Dữ liệu (cài đặt, lịch sử, ảnh, API key) **được giữ lại**; cách xóa hẳn nằm trong [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md#gỡ-cài-đặt).
+Bấm **Ngắt kết nối** cho từng client trong app, chọn **Thoát hẳn** trong menu của biểu tượng, rồi gỡ app (Windows: Settings → Apps; macOS: xóa ModelBridge khỏi Applications). Dữ liệu (cài đặt, lịch sử, ảnh, API key) **được giữ lại**; cách xóa hẳn nằm trong [docs/BUILD_RELEASE.md](docs/BUILD_RELEASE.md#gỡ-cài-đặt).
 
 ---
 

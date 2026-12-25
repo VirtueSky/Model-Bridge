@@ -102,7 +102,7 @@ Cách làm theo [Haze](https://github.com/aprius/Haze). Mã: [`updates.rs`](../c
 | `ModelBridge-Setup-<ver>-win-x64.exe` | Cài lần đầu trên Windows; bản Electron cũ cũng tìm đúng tên này để cập nhật lên |
 | `ModelBridge-<ver>-mac-{arm64,x64}.dmg` | Bản sao của DMG universal, cho bản Electron cũ trên macOS |
 
-**Đổi tên file trong `release.yml` thì phải đổi `asset_name` trong `updates.rs`.** Nếu app nằm ở thư mục không ghi được, nút cập nhật mở trang Release. GitHub giới hạn 60 lần hỏi/giờ cho mỗi IP.
+**Đổi tên file trong `release.yml` thì phải đổi `asset_name` trong `updates.rs` và tên file trong [`install.sh`](../install.sh) (lệnh cài một dòng cho macOS).** Nếu app nằm ở thư mục không ghi được, nút cập nhật mở trang Release. GitHub giới hạn 60 lần hỏi/giờ cho mỗi IP.
 
 ## Kiểm thử trước khi phát hành
 
