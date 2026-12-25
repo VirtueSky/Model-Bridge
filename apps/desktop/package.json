@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "productName": "ModelBridge",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "ModelBridge desktop app",
   "type": "module",
