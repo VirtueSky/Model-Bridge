@@ -79,13 +79,19 @@ export const accountView = z.object({
   isDefault: z.boolean(),
   active: z.boolean(),
   maskedKey: z.string().nullable(),
+  /** Server of an API key; null = the provider's own API. */
+  baseUrl: z.string().nullable(),
   authStatus: z.enum(['logged_in', 'logged_out', 'unknown']),
   identity: z.string().nullable(),
+  lastTestAt: isoOrNull,
+  lastTestResult: z.string().nullable(),
 });
 export type AccountView = z.infer<typeof accountView>;
 const accountId = z.string().regex(/^(default-[a-z-]{1,40}|acc_[0-9A-Z]{26})$/);
 const accountLabel = z.string().trim().min(1).max(60);
-const apiKey = z.string().trim().min(8).max(500).regex(/^\S+$/, 'API key must not contain spaces');
+const apiKey = z.string().trim().min(4).max(500).regex(/^\S+$/, 'API key must not contain spaces');
+/** Cleaned up by the Rust side; null = the provider's own API. */
+const baseUrl = z.string().trim().max(500).nullable();
 
 export const providerView = z.object({
   id: providerId,
@@ -401,12 +407,18 @@ export const ipcContract = {
       .object({
         providerId,
         key: apiKey,
+        baseUrl: baseUrl.optional(),
       })
       .strict(),
     response: providerView,
   },
   'providers:removeKey': { request: z.object({ providerId }).strict(), response: providerView },
-  'providers:test': { request: z.object({ providerId }).strict(), response: connectionResultView },
+  'providers:test': {
+    /** Without `accountId`: the account in use. */
+    request: z.object({ providerId, accountId: accountId.optional() }).strict(),
+    /** `missingDefaults`: default models that this key does not list. */
+    response: connectionResultView.extend({ missingDefaults: z.array(z.string()) }),
+  },
   'providers:setEnabled': {
     request: z.object({ providerId, enabled: z.boolean() }).strict(),
     response: providerView,
@@ -556,7 +568,16 @@ export const ipcContract = {
   },
   /** API-key providers need `key`; CLI accounts log in afterwards with cli:openLogin. */
   'accounts:add': {
-    request: z.object({ providerId, label: accountLabel, key: apiKey.optional() }).strict(),
+    request: z
+      .object({ providerId, label: accountLabel.or(z.literal('')), key: apiKey.optional(), baseUrl: baseUrl.optional() })
+      .strict(),
+    response: accountView,
+  },
+  /** API keys only. Without `key` the stored one stays, which is refused when the server changes. */
+  'accounts:update': {
+    request: z
+      .object({ providerId, accountId, label: accountLabel.or(z.literal('')), key: apiKey.optional(), baseUrl })
+      .strict(),
     response: accountView,
   },
   'accounts:activate': { request: z.object({ providerId, accountId }).strict(), response: ok },

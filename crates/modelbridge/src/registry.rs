@@ -79,10 +79,10 @@ impl Core {
             }
         } else {
             let key = self.accounts.active_key(provider)?;
-            if with_timeout(provider, self.api.has_model(provider, &key, model)).await? {
-                "valid"
-            } else {
-                "invalid"
+            match with_timeout(provider, self.api.has_model(provider, &key, model)).await? {
+                Some(true) => "valid",
+                Some(false) => "invalid",
+                None => "unknown",
             }
         };
         let old = self.db.model(provider, model)?;

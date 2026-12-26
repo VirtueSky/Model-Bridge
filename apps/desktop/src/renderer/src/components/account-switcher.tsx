@@ -1,5 +1,4 @@
-// Saved accounts of one provider: switch, add, rename, remove. Used by the CLI
-// account cards (separate logins) and the API-key cards (separate keys).
+// Saved logins of one CLI: switch, add, rename, remove. API keys: key-list.tsx.
 import { ArrowLeftRight, LogIn, Pencil, Plus, TerminalSquare, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,23 +8,19 @@ import { Button } from '@/components/ui/button';
 import { FieldError, Input, Label } from '@/components/ui/input';
 import { useIpcMutation } from '@/lib/hooks';
 import type { InvokeChannel } from '@shared/channels';
-import { isCliProvider, type ProviderId } from '@shared/domain';
-import type { AccountView } from '@shared/ipc';
+import type { AccountView, CliProviderView } from '@shared/ipc';
 
 const REFRESH: InvokeChannel[] = ['cli:list', 'providers:list', 'overview:get'];
 
 export function AccountSwitcher({
   providerId,
   accounts,
-  onSwitched,
 }: {
-  providerId: ProviderId;
+  providerId: CliProviderView['id'];
   accounts: AccountView[];
-  onSwitched?: () => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const cli = isCliProvider(providerId) ? providerId : null;
   const [confirm, dialog] = useConfirm();
   const message = useErrorMessage();
   const activate = useIpcMutation('accounts:activate', REFRESH);
@@ -35,20 +30,18 @@ export function AccountSwitcher({
   const login = useIpcMutation('cli:openLogin');
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState('');
-  const [key, setKey] = useState('');
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null);
 
   const nameOf = (a: AccountView) =>
-    a.label || t(a.isDefault ? (cli ? 'accounts.defaultCli' : 'accounts.defaultKey') : 'accounts.unnamedKey');
+    a.label || t(a.isDefault ? 'accounts.defaultCli' : 'accounts.unnamedKey');
   const busy = activate.isPending || remove.isPending || rename.isPending;
   const error = activate.error ?? remove.error ?? rename.error ?? login.error;
 
   const submitAdd = async () => {
-    const created = await add.mutateAsync({ providerId, label: label.trim(), ...(cli ? {} : { key: key.trim() }) });
+    const created = await add.mutateAsync({ providerId, label: label.trim() });
     setAdding(false);
     setLabel('');
-    setKey('');
-    if (cli) login.mutate({ providerId: cli, accountId: created.id });
+    login.mutate({ providerId, accountId: created.id });
   };
 
   return (
@@ -98,35 +91,33 @@ export function AccountSwitcher({
                   <p className="flex flex-wrap items-center gap-2 font-medium">
                     {nameOf(a)}
                     {a.active && <Badge variant="success">{t('accounts.inUse')}</Badge>}
-                    {cli && a.authStatus !== 'logged_in' && (
+                    {a.authStatus !== 'logged_in' && (
                       <Badge variant={a.authStatus === 'logged_out' ? 'destructive' : 'warning'}>
                         {t(`accounts.auth.${a.authStatus}`)}
                       </Badge>
                     )}
                   </p>
-                  {(a.identity ?? a.maskedKey) && (
-                    <p className="font-mono text-xs text-muted-foreground">{a.identity ?? a.maskedKey}</p>
-                  )}
+                  {a.identity && <p className="font-mono text-xs text-muted-foreground">{a.identity}</p>}
                 </div>
                 <div className="flex items-center gap-1">
                   {!a.active && (
                     <Button
                       size="sm"
                       disabled={busy}
-                      onClick={() => activate.mutate({ providerId, accountId: a.id }, { onSuccess: () => onSwitched?.() })}
+                      onClick={() => activate.mutate({ providerId, accountId: a.id })}
                       data-testid={`account-use-${a.id}`}
                     >
                       <ArrowLeftRight /> {t('accounts.use')}
                     </Button>
                   )}
-                  {cli && !a.active && a.authStatus !== 'logged_in' && (
+                  {!a.active && a.authStatus !== 'logged_in' && (
                     <Button
                       size="sm"
                       variant="outline"
                       disabled={login.isPending}
                       aria-label={`${t('accounts.login')}: ${nameOf(a)}`}
                       title={t('accounts.login')}
-                      onClick={() => login.mutate({ providerId: cli, accountId: a.id })}
+                      onClick={() => login.mutate({ providerId, accountId: a.id })}
                     >
                       <LogIn />
                     </Button>
@@ -140,7 +131,7 @@ export function AccountSwitcher({
                   >
                     <Pencil />
                   </Button>
-                  {!a.active && !(cli && a.isDefault) && (
+                  {!a.active && !a.isDefault && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -152,7 +143,7 @@ export function AccountSwitcher({
                         if (
                           await confirm({
                             title: t('accounts.removeAccountTitle', { name: nameOf(a) }),
-                            description: t(cli ? 'accounts.removeAccountCli' : 'accounts.removeAccountKey'),
+                            description: t('accounts.removeAccountCli'),
                             confirmLabel: t('common.delete'),
                             destructive: true,
                           })
@@ -193,31 +184,16 @@ export function AccountSwitcher({
             onChange={(e) => setLabel(e.target.value)}
             data-testid={`account-add-label-${providerId}`}
           />
-          {cli ? (
-            <p className="text-xs text-muted-foreground">{t('accounts.addHint')}</p>
-          ) : (
-            <>
-              <Label htmlFor={`${id}-key`}>{t('providers.addKey')}</Label>
-              <Input
-                id={`${id}-key`}
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                data-testid={`account-add-key-${providerId}`}
-              />
-            </>
-          )}
+          <p className="text-xs text-muted-foreground">{t('accounts.addHint')}</p>
           <FieldError>{add.error ? message(add.error) : null}</FieldError>
           <div className="flex gap-2">
             <Button
               type="submit"
               size="sm"
-              disabled={!label.trim() || (!cli && key.trim().length < 8) || add.isPending}
+              disabled={!label.trim() || add.isPending}
               data-testid={`account-add-save-${providerId}`}
             >
-              {t(cli ? 'accounts.addAndLogin' : 'common.save')}
+              {t('accounts.addAndLogin')}
             </Button>
             <Button
               type="button"
@@ -225,7 +201,6 @@ export function AccountSwitcher({
               variant="outline"
               onClick={() => {
                 setAdding(false);
-                setKey('');
                 add.reset();
               }}
             >
@@ -241,7 +216,7 @@ export function AccountSwitcher({
           onClick={() => setAdding(true)}
           data-testid={`account-add-${providerId}`}
         >
-          <Plus /> {t(cli ? 'accounts.addAccount' : 'accounts.addKeyAccount')}
+          <Plus /> {t('accounts.addAccount')}
         </Button>
       )}
     </section>

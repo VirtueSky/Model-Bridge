@@ -16,6 +16,7 @@ use super::{
     Desktop,
 };
 use crate::{
+    api_provider::normalize_base_url,
     artifacts,
     cli::connection_guide,
     cli_provider,
@@ -111,7 +112,7 @@ payload!(ById { id: String });
 payload!(ByIntegration { id: Known });
 payload!(ByProvider { provider_id: Known });
 payload!(MaybeProvider { provider_id: Option<Known> });
-payload!(SetKey { provider_id: Known, key: String });
+payload!(SetKey { provider_id: Known, key: String, base_url: Option<String> });
 payload!(EnableProvider { provider_id: Known, enabled: bool });
 payload!(ByModel { provider_id: Known, model_id: String });
 payload!(EnableModel { provider_id: Known, model_id: String, enabled: bool });
@@ -153,7 +154,8 @@ payload!(ManualPlan { plan_id: String, reveal: bool });
 payload!(CliPath { provider_id: Known, path: Option<String> });
 payload!(ByAccount { provider_id: Known, account_id: String });
 payload!(MaybeAccount { provider_id: Known, account_id: Option<String> });
-payload!(NewAccount { provider_id: Known, label: String, key: Option<String> });
+payload!(NewAccount { provider_id: Known, label: String, key: Option<String>, base_url: Option<String> });
+payload!(EditAccount { provider_id: Known, account_id: String, label: String, key: Option<String>, base_url: Option<String> });
 payload!(RenameAccount { provider_id: Known, account_id: String, label: String });
 payload!(NewWorkspace { root_path: String, name: Option<String> });
 payload!(RenameWorkspace { id: String, name: String });
@@ -168,12 +170,27 @@ fn cli_only(p: Known) -> Result<Id, Failure> {
         Err(bad_input("not a CLI provider"))
     }
 }
-fn check_key(key: &str) -> Result<&str, Failure> {
+/// Keys of a custom server may be short.
+fn check_key<'a>(key: &'a str, base_url: Option<&str>) -> Result<&'a str, Failure> {
     let key = key.trim();
-    if !(8..=500).contains(&key.len()) || key.contains(char::is_whitespace) {
+    let min = if base_url.is_some() { 4 } else { 8 };
+    if !(min..=500).contains(&key.len()) || key.contains(char::is_whitespace) {
         return Err(field("INVALID_INPUT", "Invalid input.", "key", "API key must not contain spaces"));
     }
     Ok(key)
+}
+/// An API key may stay unnamed.
+fn check_key_label(label: &str) -> Result<&str, Failure> {
+    if label.trim().is_empty() {
+        Ok("")
+    } else {
+        check_label(label)
+    }
+}
+fn check_base_url<'a>(provider: &str, url: Option<&'a str>) -> Result<Option<&'a str>, Failure> {
+    let url = url.filter(|u| !u.trim().is_empty());
+    normalize_base_url(provider, url).map_err(|e| field("INVALID_BASE_URL", &e.message, "baseUrl", &e.message))?;
+    Ok(url)
 }
 fn check_label(label: &str) -> Result<&str, Failure> {
     let label = label.trim();
@@ -462,7 +479,8 @@ async fn account_channels(d: &Arc<Desktop>, channel: &str, p: Value) -> Reply {
             if is_cli_provider(a.provider_id.0) {
                 return Err(fail("INVALID_INPUT", format!("{} uses a CLI login and has no API key.", a.provider_id.0)));
             }
-            core.accounts.set_key(a.provider_id.0, check_key(&a.key)?)?;
+            let url = check_base_url(a.provider_id.0, a.base_url.as_deref())?;
+            core.accounts.set_key(a.provider_id.0, check_key(&a.key, url)?, url)?;
             provider_view(core, a.provider_id.0)
         }
         "providers:removeKey" => {
@@ -474,10 +492,10 @@ async fn account_channels(d: &Arc<Desktop>, channel: &str, p: Value) -> Reply {
             provider_view(core, id)
         }
         "providers:test" => {
-            let id = args::<ByProvider>(p)?.provider_id.0;
-            Ok(match core.test_provider(id).await {
-                Ok(m) => json!({ "ok": true, "errorCode": null, "message": m }),
-                Err(e) => json!({ "ok": false, "errorCode": e.code.as_str(), "message": e.message }),
+            let a: MaybeAccount = args(p)?;
+            Ok(match core.test_provider(a.provider_id.0, a.account_id.as_deref()).await {
+                Ok((m, missing)) => json!({ "ok": true, "errorCode": null, "message": m, "missingDefaults": missing }),
+                Err(e) => json!({ "ok": false, "errorCode": e.code.as_str(), "message": e.message, "missingDefaults": [] }),
             })
         }
         "providers:setEnabled" => {
@@ -524,8 +542,20 @@ async fn account_channels(d: &Arc<Desktop>, channel: &str, p: Value) -> Reply {
         }
         "accounts:add" => {
             let a: NewAccount = args(p)?;
-            let key = a.key.as_deref().map(check_key).transpose()?;
-            Ok(json!(core.accounts.add(a.provider_id.0, check_label(&a.label)?, key)?))
+            let id = a.provider_id.0;
+            if is_cli_provider(id) {
+                return Ok(json!(core.accounts.add(id, check_label(&a.label)?, a.key.as_deref(), a.base_url.as_deref())?));
+            }
+            let url = check_base_url(id, a.base_url.as_deref())?;
+            let key = a.key.as_deref().map(|k| check_key(k, url)).transpose()?;
+            Ok(json!(core.accounts.add(id, check_key_label(&a.label)?, key, url)?))
+        }
+        "accounts:update" => {
+            let a: EditAccount = args(p)?;
+            let id = a.provider_id.0;
+            let url = check_base_url(id, a.base_url.as_deref())?;
+            let key = a.key.as_deref().map(|k| check_key(k, url)).transpose()?;
+            Ok(json!(core.accounts.update(id, &a.account_id, check_key_label(&a.label)?, key, url)?))
         }
         "accounts:activate" => {
             let a: ByAccount = args(p)?;

@@ -74,6 +74,12 @@ Màn hình **Providers** đặt phần tài khoản lên đầu: trạng thái �
 
 **Nhiều tài khoản**: mỗi provider lưu được nhiều tài khoản (hoặc nhiều API key). Bấm **Thêm tài khoản**, đặt tên và đăng nhập một lần; sau đó bấm **Chuyển sang** để đổi tài khoản mà không cần đăng xuất. Thay đổi có hiệu lực từ lời gọi kế tiếp, không cần khởi động lại server; lời gọi đang chạy vẫn dùng tài khoản cũ. Việc chuyển chỉ áp dụng cho các lời gọi qua ModelBridge, không đổi tài khoản của Claude Code / Codex bạn tự mở. ModelBridge không bao giờ tự chuyển tài khoản khi hết hạn mức.
 
+**Key từ LLM proxy hoặc gateway** (LiteLLM, OpenRouter, hệ thống nội bộ công ty…): trong **Nâng cao: API Key**, dán key rồi chọn **URL tùy chỉnh** và nhập Base URL. App tự chọn sẵn mục này khi key không có dạng key chính thức. Mỗi key trong danh sách đi kèm máy chủ riêng, nên dùng xen kẽ được key proxy và key do Anthropic/OpenAI cấp.
+
+- Thẻ **Anthropic** dùng cho proxy có định dạng Anthropic (`/v1/messages`); thẻ **OpenAI** dùng cho proxy có định dạng OpenAI (`/responses` hoặc `/chat/completions`).
+- Tên model do proxy quy định. Nếu proxy không cung cấp danh sách model, tự thêm model ID ở trang **Models**.
+- Nội dung bạn gửi sẽ đi qua máy chủ đó, và chi phí do bên quản lý proxy tính.
+
 ![Màn hình Providers](docs/images/light-providers.png)
 
 ### 3. Kết nối Claude Code, Codex (và Claude Desktop, thử nghiệm)
@@ -172,6 +178,9 @@ Cần khi muốn tạo ảnh hoặc gọi thẳng OpenAI / Anthropic API. Mọi 
 # 1. Lưu API key: nhập ẩn, lưu trong OS keychain, rồi test kết nối miễn phí
 modelbridge provider set-key openai
 modelbridge provider set-key anthropic
+
+# Key của LLM proxy: thêm địa chỉ của proxy (bỏ --base-url để quay về API chính thức)
+#   modelbridge provider set-key anthropic --base-url https://llm.example.com
 
 # 2. Đăng ký model. ModelBridge không hardcode model ID nào.
 modelbridge model refresh openai              # lấy danh sách model (miễn phí); model mới ở trạng thái TẮT

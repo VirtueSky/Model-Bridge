@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::{
+    api_provider::{normalize_base_url, same_server, Access},
     cli_provider::{self, CliEnv, Session},
     credentials::Credentials,
     db::Db,
@@ -33,13 +34,17 @@ impl Accounts {
         self.db.account(id)?.filter(|a| a.provider_id == provider).ok_or_else(|| invalid("This account no longer exists."))
     }
 
-    /// API key of the active account.
-    pub fn active_key(&self, provider: &str) -> Result<String> {
-        let key = match self.db.active_account(provider)? {
-            Some(a) => self.credentials.get(provider, slot(&a))?,
+    /// API key of the active account and where to send it.
+    pub fn active_key(&self, provider: &str) -> Result<Access> {
+        self.key_of(provider, self.db.active_account(provider)?)
+    }
+
+    pub fn key_of(&self, provider: &str, account: Option<Account>) -> Result<Access> {
+        let access = match account {
+            Some(a) => self.credentials.get(provider, slot(&a))?.map(|key| Access { key, base_url: a.base_url }),
             None => None,
         };
-        key.ok_or_else(|| {
+        access.ok_or_else(|| {
             Error::new(
                 Code::ProviderAuthFailed,
                 format!("No API key is configured for {provider}. Ask the user to run `modelbridge provider set-key {provider}`."),
@@ -87,11 +92,12 @@ impl Accounts {
     }
 
     /// Adds an account without switching to it, unless it is the provider's first.
-    pub fn add(&self, provider: Id, label: &str, key: Option<&str>) -> Result<Account> {
+    /// `base_url`: for an API key that belongs to a proxy or gateway.
+    pub fn add(&self, provider: Id, label: &str, key: Option<&str>, base_url: Option<&str>) -> Result<Account> {
         self.check_label(provider, None, label)?;
         let new_id = format!("acc_{}", ulid());
         if is_cli_provider(provider) {
-            if key.is_some() {
+            if key.is_some() || base_url.is_some() {
                 return Err(invalid(format!("{provider} uses a CLI login and has no API key.")));
             }
             self.db.accounts(provider)?; // adopts the CLI's own login first
@@ -99,30 +105,75 @@ impl Accounts {
             return self.require(provider, &new_id);
         }
         let key = key.ok_or_else(|| invalid("An API key is required."))?;
+        let base = normalize_base_url(provider, base_url)?;
         let first = self.db.accounts(provider)?.is_empty();
-        let id = if first { default_account_id(provider) } else { new_id };
-        let key_slot = (!first).then_some(id.as_str());
-        self.credentials.set(provider, key_slot, key)?;
-        if let Err(e) = self.db.insert_account(&id, provider, label, first, Some(&mask_secret(key))) {
-            let _ = self.credentials.delete(provider, key_slot);
-            return Err(e);
-        }
+        // The original slot is only ever used with the provider's own API.
+        let original = first && base.is_none();
+        let id = if original { default_account_id(provider) } else { new_id };
+        self.insert_key(&id, provider, label, original, key, base.as_deref())?;
         if first {
             self.db.activate_account(&id)?;
         }
         self.require(provider, &id)
     }
 
+    fn insert_key(&self, id: &str, provider: Id, label: &str, original: bool, key: &str, base: Option<&str>) -> Result<()> {
+        let slot = (!original).then_some(id);
+        self.credentials.set(provider, slot, key)?;
+        self.db.insert_account(id, provider, label, original, Some((&mask_secret(key), base))).inspect_err(|_| {
+            let _ = self.credentials.delete(provider, slot);
+        })
+    }
+
     /// Replaces the key of the active account, or adds one when none is active.
-    pub fn set_key(&self, provider: Id, key: &str) -> Result<()> {
+    /// Without `base_url` the key belongs to the provider's own API.
+    pub fn set_key(&self, provider: Id, key: &str, base_url: Option<&str>) -> Result<()> {
         match self.db.active_account(provider)? {
-            None => self.db.activate_account(&self.add(provider, "", Some(key))?.id),
-            Some(a) => {
-                self.credentials.set(provider, slot(&a), key)?;
-                let masked = mask_secret(key);
-                self.db.update_account(&a.id, AccountPatch { masked_key: Some(&masked), test: Some(None), ..Default::default() })
-            }
+            None => self.db.activate_account(&self.add(provider, "", Some(key), base_url)?.id),
+            Some(a) => self.update(provider, &a.id, &a.label, Some(key), base_url).map(|_| ()),
         }
+    }
+
+    /// Changes the name, key and base URL of an API-key account. Moving to
+    /// another server needs the key again, so a stored key is never sent to a
+    /// server it was not entered for.
+    pub fn update(&self, provider: Id, id: &str, label: &str, key: Option<&str>, base_url: Option<&str>) -> Result<Account> {
+        if is_cli_provider(provider) {
+            return Err(invalid(format!("{provider} uses a CLI login and has no API key.")));
+        }
+        let a = self.require(provider, id)?;
+        self.check_label(provider, Some(id), label)?;
+        let base = normalize_base_url(provider, base_url)?;
+        if !same_server(a.base_url.as_deref(), base.as_deref()) {
+            let key = key.ok_or_else(|| invalid("Enter the API key again to use it with another server."))?;
+            return self.replace(&a, label, key, base.as_deref());
+        }
+        if let Some(key) = key {
+            self.credentials.set(provider, slot(&a), key)?;
+        }
+        let masked = key.map(mask_secret);
+        let retest = key.is_some() || a.base_url != base;
+        let patch = AccountPatch {
+            label: Some(label),
+            masked_key: masked.as_deref(),
+            base_url: Some(base.as_deref()),
+            test: retest.then_some(None),
+            ..Default::default()
+        };
+        self.db.update_account(id, patch)?;
+        self.require(provider, id)
+    }
+
+    /// A new account in a new key slot takes the place of `old`. A running server
+    /// may still have the old key cached; it must not meet the new address.
+    fn replace(&self, old: &Account, label: &str, key: &str, base: Option<&str>) -> Result<Account> {
+        let id = format!("acc_{}", ulid());
+        self.insert_key(&id, old.provider_id, label, false, key, base)?;
+        if old.active {
+            self.db.activate_account(&id)?;
+        }
+        self.delete_key(old)?;
+        self.require(old.provider_id, &id)
     }
 
     /// The provider then has no key until the user picks another account.

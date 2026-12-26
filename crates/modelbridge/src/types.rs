@@ -96,11 +96,12 @@ pub struct Account {
     pub is_default: bool,
     pub active: bool,
     pub masked_key: Option<String>,
+    /// Where this API key is sent; `None` = the provider's own API. An account
+    /// never moves to another server (see `Accounts::replace`).
+    pub base_url: Option<String>,
     pub auth_status: String,
     pub identity: Option<String>,
-    #[serde(skip)]
     pub last_test_at: Option<String>,
-    #[serde(skip)]
     pub last_test_result: Option<String>,
 }
 

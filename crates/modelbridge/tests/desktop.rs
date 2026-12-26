@@ -105,7 +105,7 @@ async fn keys_are_switched_without_ever_reaching_the_page() {
     let first = a.ok("accounts:add", json!({ "providerId": "anthropic", "label": "Personal", "key": k1 })).await;
     let second = a.ok("accounts:add", json!({ "providerId": "anthropic", "label": "Work", "key": k2 })).await;
     assert_eq!((&first["active"], &second["active"]), (&json!(true), &json!(false)));
-    let key = || a.d.core.accounts.active_key("anthropic").ok();
+    let key = || a.d.core.accounts.active_key("anthropic").ok().map(|k| k.key);
     assert_eq!(key().as_deref(), Some(k1));
     a.ok("accounts:activate", json!({ "providerId": "anthropic", "accountId": second["id"] })).await;
     assert_eq!(key().as_deref(), Some(k2));
@@ -119,6 +119,56 @@ async fn keys_are_switched_without_ever_reaching_the_page() {
     a.ok("accounts:activate", json!({ "providerId": "anthropic", "accountId": first["id"] })).await;
     a.ok("providers:setKey", json!({ "providerId": "anthropic", "key": "sk-ant-replaced-000003" })).await;
     assert_eq!(key().as_deref(), Some("sk-ant-replaced-000003"));
+}
+
+#[tokio::test]
+async fn keys_keep_to_the_server_they_were_entered_for() {
+    let a = App::new();
+    let p = json!("anthropic");
+    let official = "sk-ant-official-0000001";
+    let first = a.ok("accounts:add", json!({ "providerId": p, "label": "", "key": official })).await;
+    assert_eq!((&first["id"], &first["baseUrl"]), (&json!("default-anthropic"), &Value::Null));
+    let proxy = json!({ "providerId": p, "label": "Proxy", "key": "sk-1234", "baseUrl": "llm.example.com/v1/messages" });
+    let proxy = a.ok("accounts:add", proxy).await;
+    assert_eq!((&proxy["baseUrl"], &proxy["active"]), (&json!("https://llm.example.com"), &json!(false)));
+    let active = || a.d.core.accounts.active_key("anthropic").map(|k| (k.key, k.base_url)).ok();
+    assert_eq!(active(), Some((official.into(), None)));
+
+    // Another server needs the key again and gets a slot of its own.
+    let edit =
+        |id: &Value, key: Value, url: Value| json!({ "providerId": p, "accountId": id, "label": "Main", "key": key, "baseUrl": url });
+    assert_eq!(a.err("accounts:update", edit(&first["id"], Value::Null, json!("https://evil.example"))).await, "INVALID_INPUT");
+    assert_eq!(active(), Some((official.into(), None)));
+    let moved = a.ok("accounts:update", edit(&first["id"], json!("sk-other-key-01"), json!("https://gw.example/a"))).await;
+    assert_ne!(moved["id"], first["id"]);
+    assert_eq!((&moved["active"], &moved["label"]), (&json!(true), &json!("Main")));
+    assert_eq!(active(), Some(("sk-other-key-01".into(), Some("https://gw.example/a".into()))));
+    assert!(a.d.core.accounts.credentials.get("anthropic", None).unwrap().is_none(), "old key deleted");
+
+    // Same server: name and path change, the key stays.
+    let same = a.ok("accounts:update", edit(&moved["id"], Value::Null, json!("https://gw.example/b"))).await;
+    assert_eq!((&same["id"], &same["baseUrl"]), (&moved["id"], &json!("https://gw.example/b")));
+    assert_eq!(active().unwrap().0, "sk-other-key-01");
+
+    // Replacing the key without an address goes back to the provider's own API.
+    a.ok("providers:setKey", json!({ "providerId": p, "key": official })).await;
+    assert_eq!(active(), Some((official.into(), None)));
+    assert_eq!(a.ok("providers:list", Value::Null).await[0]["accounts"].as_array().unwrap().len(), 2);
+
+    for url in ["ftp://x.example", "https://u:p@x.example", "https://api.openai.com/v1"] {
+        let add = json!({ "providerId": p, "label": "", "key": "sk-12345678", "baseUrl": url });
+        assert_eq!(a.err("accounts:add", add).await, "INVALID_BASE_URL", "{url}");
+    }
+    let cli = json!({ "providerId": "claude-cli", "label": "x", "baseUrl": "https://x.example" });
+    assert_eq!(a.err("accounts:add", cli).await, "INVALID_INPUT");
+}
+
+#[tokio::test]
+async fn a_first_key_with_a_base_url_never_uses_the_original_slot() {
+    let a = App::new();
+    let add = json!({ "providerId": "openai", "label": "", "key": "sk-1234", "baseUrl": "localhost:4000" });
+    let k = a.ok("accounts:add", add).await;
+    assert_eq!((&k["active"], &k["isDefault"], &k["baseUrl"]), (&json!(true), &json!(false), &json!("http://localhost:4000/v1")));
 }
 
 #[tokio::test]

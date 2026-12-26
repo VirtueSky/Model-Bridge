@@ -132,6 +132,7 @@ pub fn credential_ref(provider: &str, account: Option<&str>) -> String {
 pub struct AccountPatch<'a> {
     pub label: Option<&'a str>,
     pub masked_key: Option<&'a str>,
+    pub base_url: Option<Option<&'a str>>,
     pub auth: Option<(&'a str, Option<&'a str>)>,
     /// `Some(None)` clears the last test.
     pub test: Option<Option<&'a str>>,
@@ -148,6 +149,7 @@ fn to_account(r: &Row) -> rusqlite::Result<Account> {
         is_default: r.get("is_default")?,
         active: r.get("active")?,
         masked_key: r.get("masked_key")?,
+        base_url: r.get("base_url")?,
         auth_status: r.get::<_, Option<String>>("auth_status")?.unwrap_or_else(|| "unknown".into()),
         identity: r.get("identity")?,
         last_test_at: r.get("last_test_at")?,
@@ -228,10 +230,11 @@ impl Db {
         Ok(self.accounts(provider)?.into_iter().find(|a| a.active))
     }
 
-    pub fn insert_account(&self, id: &str, provider: &str, label: &str, is_default: bool, masked_key: Option<&str>) -> Result<()> {
+    /// `key`: the masked API key and its base URL.
+    pub fn insert_account(&self, id: &str, provider: &str, label: &str, is_default: bool, key: Option<(&str, Option<&str>)>) -> Result<()> {
         self.conn().execute(
-            "INSERT INTO provider_accounts (id, provider_id, label, is_default, masked_key, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            params![id, provider, label, is_default, masked_key, now_iso()],
+            "INSERT INTO provider_accounts (id, provider_id, label, is_default, masked_key, base_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            params![id, provider, label, is_default, key.map(|k| k.0), key.and_then(|k| k.1), now_iso()],
         )?;
         Ok(())
     }
@@ -244,6 +247,9 @@ impl Db {
             }
             if let Some(v) = patch.masked_key {
                 c.execute("UPDATE provider_accounts SET masked_key = ? WHERE id = ?", params![v, id])?;
+            }
+            if let Some(v) = patch.base_url {
+                c.execute("UPDATE provider_accounts SET base_url = ? WHERE id = ?", params![v, id])?;
             }
             if let Some((status, identity)) = patch.auth {
                 c.execute("UPDATE provider_accounts SET auth_status = ?, identity = ? WHERE id = ?", params![status, identity, id])?;

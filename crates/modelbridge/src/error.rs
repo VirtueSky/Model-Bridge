@@ -125,6 +125,10 @@ pub fn from_status(provider: &str, status: u16, hint: &str) -> Error {
         429 => Error::new(Code::RateLimited, format!("The {provider} API rate limit was reached. Retry later.")),
         400 | 422 if quota => quota_error(),
         400 | 422 => invalid(format!("The {provider} API rejected the request parameters.")),
+        300..=399 => Error::new(
+            Code::InternalError,
+            format!("The {provider} API answered with a redirect ({status}), which is not followed. Check the Base URL."),
+        ),
         // Not retried automatically (it may already be billed); the client decides.
         s if s >= 500 => Error::new(Code::InternalError, format!("The {provider} API returned a server error ({s}).")).retryable(),
         s => Error::new(Code::InternalError, format!("The {provider} API returned an unexpected error ({s}).")),

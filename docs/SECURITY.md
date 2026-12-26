@@ -26,7 +26,8 @@
 | Ảnh chỉ ghi trong thư mục được chọn: kiểm tra đường dẫn thật, chặn junction/symlink, không ghi đè, kiểm tra magic bytes. `get_artifact` chỉ nhận id và chỉ của chính client đó | [`artifacts.rs`](../crates/modelbridge/src/artifacts.rs), [`tools.rs`](../crates/modelbridge/src/tools.rs) | `artifacts.rs`; `server.test.ts`: *saves images…* |
 | Không có tool shell, URL hay đường dẫn; tham số lạ bị từ chối. Code gửi đi review được bọc làm dữ liệu | [`tools.rs`](../crates/modelbridge/src/tools.rs) | `tools.rs`: *validation_messages…*, *review_parsing_never_invents* |
 | Giới hạn tốc độ, đồng thời, hàng đợi, timeout; không tự gọi lại sau khi request có thể đã tính phí | [`requests.rs`](../crates/modelbridge/src/requests.rs) | `server.test.ts`: *lifecycle*, *maps provider errors…* |
-| Không cho đặt base URL của provider (chống SSRF). Biến test chỉ nhận loopback và bản phát hành của app bỏ qua | [`api_provider.rs`](../crates/modelbridge/src/api_provider.rs) | Xem xét mã |
+| Base URL tùy chỉnh chỉ đặt được trong app hoặc CLI, không qua MCP. Không theo redirect, không nhận URL chứa mật khẩu. `http://` được phép (proxy nội bộ) nhưng app cảnh báo là không mã hóa. Biến test chỉ nhận loopback và bản phát hành của app bỏ qua | [`api_provider.rs`](../crates/modelbridge/src/api_provider.rs) | `api_provider.rs`: *base_urls_are_cleaned_up*; `base-url.test.ts`: *…never follows a redirect with the key*, *refuses unusable addresses…* |
+| Mỗi API key chỉ được gửi tới máy chủ mà nó được nhập cho. Đổi máy chủ phải nhập lại key và dùng ô lưu mới, nên key còn trong cache của server không gặp địa chỉ mới | [`accounts.rs`](../crates/modelbridge/src/accounts.rs) | `desktop.rs`: *keys_keep_to_the_server…*; `base-url.test.ts`: *uses a proxy for Anthropic, and switches…* |
 
 ## Ứng dụng desktop
 

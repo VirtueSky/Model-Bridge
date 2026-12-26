@@ -75,7 +75,7 @@ fn migrate(conn: &Connection, migrations: &[(i64, &str, &str)]) -> Result<()> {
     Ok(())
 }
 
-/// Versions 1-4 are the ones released with the Electron app.
+/// Versions 1-4 were released with the Electron app.
 const MIGRATIONS: &[(i64, &str, &str)] = &[
     (
         1,
@@ -249,6 +249,14 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         ALTER TABLE providers ADD COLUMN active_account_id TEXT;
         "#,
     ),
+    (
+        5,
+        "custom base url per API key",
+        r#"
+        -- NULL = the provider's own API
+        ALTER TABLE provider_accounts ADD COLUMN base_url TEXT;
+        "#,
+    ),
 ];
 
 #[cfg(test)]
@@ -276,7 +284,7 @@ mod tests {
             assert_eq!((s.port, s.timeouts_ms.text, s.timeouts_ms.image), (17998, 60_000, 300_000));
             let a = db.accounts("anthropic").unwrap();
             assert_eq!(a.len(), 1);
-            assert!(a[0].active && a[0].is_default && a[0].masked_key.as_deref() == Some("sk-ant-…ABCD"));
+            assert!(a[0].active && a[0].is_default && a[0].base_url.is_none() && a[0].masked_key.as_deref() == Some("sk-ant-…ABCD"));
             assert_eq!(db.active_account("claude-cli").unwrap().unwrap().auth_status, "logged_in");
             assert!(db.accounts("openai").unwrap().is_empty());
         }

@@ -101,22 +101,35 @@ impl Core {
         Ok(())
     }
 
-    /// Free connection test. `Err` text is user-facing.
-    pub async fn test_provider(&self, provider: Id) -> Result<String> {
+    /// Free connection test of an account (default: the active one). `Err` text is
+    /// user-facing. Also returns the provider's default models this key does not list.
+    pub async fn test_provider(&self, provider: Id, account: Option<&str>) -> Result<(String, Vec<String>)> {
         if is_cli_provider(provider) {
-            return self.test_cli(provider).await;
+            return Ok((self.test_cli(provider).await?, vec![]));
         }
         // The result belongs to the account tested, even if the user switches meanwhile.
-        let account = self.db.active_account(provider)?;
-        let result = match self.accounts.active_key(provider) {
-            Ok(key) => with_timeout(provider, self.api.list_models(provider, &key)).await.map(|_| ()),
+        let account = match account {
+            Some(id) => Some(self.accounts.require(provider, id)?),
+            None => self.db.active_account(provider)?,
+        };
+        let result = match self.accounts.key_of(provider, account.clone()) {
+            Ok(key) => with_timeout(provider, self.api.list_models(provider, &key)).await,
             Err(e) => Err(e),
         };
         if let Some(a) = account {
-            let text = result.as_ref().map_or_else(|e| e.code.as_str(), |()| "ok");
+            let text = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
             self.db.update_account(&a.id, AccountPatch { test: Some(Some(text)), ..Default::default() })?;
         }
-        result.map(|()| format!("Connected to the {provider} API."))
+        let listed = result?;
+        let mut missing: Vec<String> = vec![];
+        for d in self.db.defaults()?.into_iter().filter(|d| d.provider_id == provider) {
+            // Aliases such as `…-latest` work without being listed.
+            let known = listed.iter().any(|m| m.id == d.model_id) || d.model_id.ends_with("-latest");
+            if !known && !missing.contains(&d.model_id) {
+                missing.push(d.model_id);
+            }
+        }
+        Ok((format!("Connected to the {provider} API."), missing))
     }
 
     async fn test_cli(&self, provider: Id) -> Result<String> {

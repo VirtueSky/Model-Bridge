@@ -61,6 +61,7 @@ export const INVOKE_CHANNELS = [
   'cli:setPath',
   'cli:openLogin',
   'accounts:add',
+  'accounts:update',
   'accounts:activate',
   'accounts:rename',
   'accounts:remove',

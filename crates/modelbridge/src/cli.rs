@@ -142,6 +142,9 @@ enum ProviderCmd {
         /// Read the key from standard input
         #[arg(long)]
         stdin: bool,
+        /// Server the key belongs to, for a proxy or gateway (default: the provider's own API)
+        #[arg(long, value_name = "URL")]
+        base_url: Option<String>,
         /// Skip the free connection test
         #[arg(long)]
         no_test: bool,
@@ -694,30 +697,36 @@ async fn provider_cmd(core: &Core, cmd: ProviderCmd) -> Outcome {
     match cmd {
         ProviderCmd::List => {
             let rows = core.db.providers()?.into_iter().map(|p| {
+                let base = core.db.active_account(p.id).ok().flatten().and_then(|a| a.base_url);
                 let key = if is_cli_provider(p.id) {
                     let missing = p.last_test_result.as_deref() == Some(CLI_NOT_INSTALLED);
                     format!("CLI session ({})", if missing { "not installed" } else { &p.auth_status })
                 } else {
                     p.masked_key.unwrap_or_else(|| if p.credential_ref.is_some() { "set" } else { "not set" }.into())
                 };
+                let key = base.map_or(key.clone(), |b| format!("{key} @ {b}"));
                 let test = p.last_test_result.map(|r| format!("{r} ({})", opt(&p.last_test_at))).unwrap_or_default();
                 vec![p.id.into(), yes_no(p.enabled), key, test]
             });
             table(&["provider", "enabled", "key", "last test"], rows.collect());
         }
-        ProviderCmd::SetKey { provider, stdin, no_test } => {
+        ProviderCmd::SetKey { provider, stdin, base_url, no_test } => {
             let p = parse_key_provider(&provider)?;
             let key = read_key(p, stdin)?;
-            if key.len() < 20 || key.contains(char::is_whitespace) {
+            let min = if base_url.is_some() { 4 } else { 20 };
+            if key.len() < min || key.contains(char::is_whitespace) {
                 return fail("That does not look like an API key (empty, too short or contains spaces).");
             }
             eprintln!(
                 "Note: calls made with this key are billed to your provider account. A ChatGPT/Claude subscription is not API credit."
             );
-            core.accounts.set_key(p, &key)?;
+            core.accounts.set_key(p, &key, base_url.as_deref())?;
             out!("Saved {p} key {} in the OS credential store.", mask_secret(&key));
+            if let Some(url) = core.db.active_account(p)?.and_then(|a| a.base_url) {
+                out!("It is sent to {url}");
+            }
             if !no_test {
-                match core.test_provider(p).await {
+                match core.test_provider(p, None).await {
                     Ok(_) => {
                         out!("Connection test: OK");
                     }
@@ -737,8 +746,8 @@ async fn provider_cmd(core: &Core, cmd: ProviderCmd) -> Outcome {
                 out!("{left} other saved {p} key(s) remain; choose one in the ModelBridge app to keep using {p}.");
             }
         }
-        ProviderCmd::Test { provider } => match core.test_provider(parse_provider(&provider)?).await {
-            Ok(m) => {
+        ProviderCmd::Test { provider } => match core.test_provider(parse_provider(&provider)?, None).await {
+            Ok((m, _)) => {
                 out!("OK — {m}");
             }
             Err(e) => return fail(format!("Connection test failed: {} — {e}", e.code.as_str())),

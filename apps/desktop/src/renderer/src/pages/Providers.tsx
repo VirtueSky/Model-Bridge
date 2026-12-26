@@ -1,27 +1,20 @@
 import { CheckCircle2, ChevronRight, KeyRound, PlugZap, Trash2, XCircle } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  BillingNotice,
-  ExternalLink,
-  PageHeader,
-  QueryView,
-  useConfirm,
-  useErrorMessage,
-} from '@/components/common';
-import { AccountSwitcher } from '@/components/account-switcher';
+import { BillingNotice, ExternalLink, PageHeader, QueryView, useConfirm } from '@/components/common';
 import { AccountCard, SubscriptionNotice } from '@/components/accounts';
+import { KeyFields } from '@/components/key-fields';
+import { KeyList } from '@/components/key-list';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { FieldError, Input, Label } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { fmtDateTime } from '@/lib/format';
 import { useIpcMutation, useIpcQuery } from '@/lib/hooks';
 import { call } from '@/lib/ipc';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ProviderView } from '@shared/ipc';
+import type { AccountView, IpcResponse, ProviderView } from '@shared/ipc';
 
 export const PROVIDER_NAMES = {
   openai: 'OpenAI',
@@ -30,87 +23,101 @@ export const PROVIDER_NAMES = {
   'codex-cli': 'Codex (account)',
 } as const;
 
-/** Key entry: the full key goes to main once and is never sent back. */
+type Result = Pick<IpcResponse<'providers:test'>, 'ok' | 'errorCode'> & { missingDefaults?: string[] };
+
+/** Sets or replaces the key in use, then tests it. */
 export function KeyForm({
   provider,
-  onSaved,
+  onResult,
 }: {
   provider: ProviderView;
-  onSaved?: (testOk: boolean) => void;
+  /** Shows the result instead of this form, which may be gone by then. */
+  onResult?: (r: Result) => void;
 }) {
   const { t } = useTranslation();
-  const id = useId();
-  const [key, setKey] = useState('');
   const save = useIpcMutation('providers:setKey', ['providers:list', 'overview:get']);
   const test = useIpcMutation('providers:test', ['providers:list']);
-  const message = useErrorMessage();
-  const [result, setResult] = useState<{ ok: boolean; errorCode: string | null; message: string } | null>(
-    null,
-  );
-
-  const submit = async () => {
-    setResult(null);
-    await save.mutateAsync({ providerId: provider.id, key: key.trim() });
-    setKey('');
-    const r = await test.mutateAsync({ providerId: provider.id });
-    setResult(r);
-    onSaved?.(r.ok);
-  };
+  const [result, setResult] = useState<Result | null>(null);
+  const inUse = provider.accounts.find((a) => a.active);
+  const pending = save.isPending || test.isPending;
 
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit().catch(() => undefined);
-      }}
-    >
-      <Label htmlFor={`${id}-key`}>
-        {provider.hasKey ? t('providers.replaceKey') : t('providers.addKey')}
-      </Label>
-      <div className="flex gap-2">
-        <Input
-          id={`${id}-key`}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={provider.id === 'openai' ? 'sk-…' : 'sk-ant-…'}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          aria-invalid={Boolean(save.error)}
-          data-testid={`key-input-${provider.id}`}
-        />
-        <Button
-          type="submit"
-          disabled={key.trim().length < 8 || save.isPending || test.isPending}
-          data-testid={`key-save-${provider.id}`}
-        >
-          <KeyRound /> {save.isPending || test.isPending ? t('providers.saving') : t('providers.saveAndTest')}
-        </Button>
-      </div>
-      <FieldError>{save.error ? message(save.error) : null}</FieldError>
+    <div className="flex flex-col gap-2">
+      <KeyFields
+        // A key saved here or elsewhere changes the starting point.
+        key={inUse?.id}
+        providerId={provider.id}
+        initial={inUse?.baseUrl ? inUse : undefined}
+        keyLabel={provider.hasKey ? t('providers.replaceKey') : t('providers.addKey')}
+        submitLabel={
+          <>
+            <KeyRound /> {pending ? t('providers.saving') : t('providers.saveAndTest')}
+          </>
+        }
+        pending={pending}
+        error={save.error}
+        onSubmit={async ({ key, baseUrl }) => {
+          setResult(null);
+          await save.mutateAsync({ providerId: provider.id, key, baseUrl });
+          const r = await test.mutateAsync({ providerId: provider.id });
+          (onResult ?? setResult)(r);
+        }}
+        testId={{ key: `key-input-${provider.id}`, save: `key-save-${provider.id}`, prefix: `key-server-${provider.id}` }}
+      />
       {result && <TestResult provider={provider} result={result} />}
-    </form>
+    </div>
   );
 }
+
+/** What went wrong with a key of a custom server, in terms of that server. */
+const CUSTOM_ERRORS: Record<string, string> = {
+  PROVIDER_AUTH_FAILED: 'keys.errorAuth',
+  MODEL_UNAVAILABLE: 'keys.errorNoList',
+  INTERNAL_ERROR: 'keys.errorUnreachable',
+  TIMEOUT: 'keys.errorUnreachable',
+};
 
 export function TestResult({
   provider,
   result,
+  account = provider.accounts.find((a) => a.active),
 }: {
   provider: ProviderView;
-  result: { ok: boolean; errorCode: string | null };
+  result: Result;
+  account?: AccountView | undefined;
 }) {
   const { t } = useTranslation();
-  return result.ok ? (
-    <p
-      className="flex items-center gap-1.5 text-sm text-success"
-      role="status"
-      data-testid={`test-ok-${provider.id}`}
-    >
-      <CheckCircle2 className="size-4" /> {t('providers.testOk')}
-    </p>
-  ) : (
+  const missing = result.missingDefaults ?? [];
+  if (result.ok)
+    return (
+      <div className="flex flex-col gap-2">
+        <p
+          className="flex items-center gap-1.5 text-sm text-success"
+          role="status"
+          data-testid={`test-ok-${provider.id}`}
+        >
+          <CheckCircle2 className="size-4" /> {t('providers.testOk')}
+        </p>
+        {missing.length > 0 && account?.active && (
+          <Alert variant="warning" data-testid={`test-missing-${provider.id}`}>
+            {t('keys.missingDefaults', { models: missing.join(', ') })}
+          </Alert>
+        )}
+      </div>
+    );
+  const customError = account?.baseUrl ? CUSTOM_ERRORS[result.errorCode ?? ''] : undefined;
+  if (customError)
+    return (
+      <Alert variant="destructive" data-testid={`test-fail-${provider.id}`}>
+        <p className="flex items-center gap-1.5 font-medium">
+          <XCircle className="size-4 shrink-0" /> {t(customError)}
+        </p>
+        <p className="mt-1 font-mono text-xs break-all">
+          {account?.maskedKey} → {account?.baseUrl}
+        </p>
+      </Alert>
+    );
+  return (
     <Alert variant="destructive" data-testid={`test-fail-${provider.id}`}>
       <p className="flex items-center gap-1.5 font-medium">
         <XCircle className="size-4" />{' '}
@@ -132,6 +139,21 @@ function ProviderCard({ p }: { p: ProviderView }) {
   const remove = useIpcMutation('providers:removeKey', ['providers:list', 'overview:get']);
   const test = useIpcMutation('providers:test', ['providers:list']);
   const enable = useIpcMutation('providers:setEnabled', ['providers:list']);
+  const models = useIpcMutation('models:refresh', ['models:list']);
+  const [result, setResult] = useState<{ accountId: string | undefined; r: Result } | null>(null);
+  const show = (r: Result, accountId?: string) => {
+    setResult({ accountId, r });
+    // The key in use decides which models exist (free; new ones start disabled).
+    if (r.ok && !accountId) models.mutate({ providerId: p.id });
+  };
+  const run = (accountId?: string) => {
+    setResult(null);
+    test.mutate(
+      { providerId: p.id, ...(accountId ? { accountId } : {}) },
+      { onSuccess: (r) => show(r, accountId) },
+    );
+  };
+  const tested = result?.accountId ? p.accounts.find((a) => a.id === result.accountId) : undefined;
   return (
     <Card data-testid={`provider-${p.id}`}>
       {dialog}
@@ -171,7 +193,7 @@ function ProviderCard({ p }: { p: ProviderView }) {
             <span className="text-muted-foreground">{fmtDateTime(p.lastTestAt)}</span>
           </p>
         )}
-        <KeyForm provider={p} />
+        {p.accounts.length === 0 && <KeyForm provider={p} onResult={show} />}
         <div className="flex flex-wrap gap-2">
           {p.hasKey && (
             <>
@@ -179,7 +201,7 @@ function ProviderCard({ p }: { p: ProviderView }) {
                 variant="outline"
                 size="sm"
                 disabled={test.isPending}
-                onClick={() => test.mutate({ providerId: p.id })}
+                onClick={() => run()}
               >
                 <PlugZap /> {t('providers.test')}
               </Button>
@@ -206,14 +228,10 @@ function ProviderCard({ p }: { p: ProviderView }) {
             {t('providers.keysPage', { provider: PROVIDER_NAMES[p.id] })}
           </ExternalLink>
         </div>
-        {test.data && <TestResult provider={p} result={test.data} />}
-        {p.accounts.length > 0 && (
-          <AccountSwitcher
-            providerId={p.id}
-            accounts={p.accounts}
-            onSwitched={() => test.mutate({ providerId: p.id })}
-          />
+        {result && (!result.accountId || tested) && (
+          <TestResult provider={p} result={result.r} {...(tested ? { account: tested } : {})} />
         )}
+        {p.accounts.length > 0 && <KeyList provider={p} testing={test.isPending} onTest={run} />}
       </CardContent>
     </Card>
   );
